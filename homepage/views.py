@@ -76,28 +76,15 @@ def my_chess_club(request):
 
 
 def jugendschach(request):
-    """Öffentliche Übergangsseite der Schachjugend SC Bonn Beuel (Inhalte in homepage/jugendschach.py)."""
-    from django.urls import reverse
+    """Leitet auf die Jugendseite der neuen Vereins-Homepage weiter (bewusst 302, die URL ändert sich mit dem Domain-Umzug)."""
     from . import jugendschach as content
-    teaser = dict(content.TRAINING_TEASER, url=reverse('homepage:jugendschach-training'))
-    return render(request, 'homepage/jugendschach.html', {
-        **content.header_context(),
-        'heading': 'Schachjugend beim SC Bonn Beuel',
-        'training_teaser': teaser,
-        'termine': content.naechste_termine(),
-        'teams': content.TEAMS,
-        'club_tiles': content.CLUB_TILES,
-    })
+    return redirect(content.NEUE_JUGENDSEITE)
 
 
 def jugendschach_training(request):
-    """Detailseite zum Jugendschachtraining (Inhalte laut Flyer)."""
+    """Leitet auf die Trainingsseite der neuen Vereins-Homepage weiter (302, wie jugendschach)."""
     from . import jugendschach as content
-    return render(request, 'homepage/jugendschach_training.html', {
-        **content.header_context(),
-        'heading': 'Jugendschachtraining beim SC Bonn Beuel',
-        'tiles': content.TRAINING_TILES,
-    })
+    return redirect(content.NEUE_TRAININGSSEITE)
 
 @never_cache
 def historical_chess_mags(request):
@@ -618,42 +605,56 @@ def api_overview(request):
 
 
 # =====================================================================
-# SCBB Monitoring (Erreichbarkeit https://scbb.de/)
+# SCBB Monitoring (Erreichbarkeit der Vereins-Homepages, neu und alt)
 # =====================================================================
 
-SCBB_TARGET_URL = "https://scbb.de/"
+# Reihenfolge = Anzeige auf /scbb/ (links neu, rechts alt). Nach dem Domain-Umzug die neue URL anpassen.
+SCBB_TARGETS = {
+    ScbbCheck.SITE_NEU: "https://schachclub-bonn-beuel-iwkfls8goq.live-website.com/",
+    ScbbCheck.SITE_ALT: "https://scbb.de/",
+}
 SCBB_CHECK_TIMEOUT = 15
 # Verhindert, dass viele schnell aufeinanderfolgende Aufrufe (Button-Doppelklick,
-# Cron-Fehlkonfiguration) scbb.de mit Requests fluten oder die Tabelle vollmüllen.
+# Cron-Fehlkonfiguration) die Seiten mit Requests fluten oder die Tabelle vollmüllen.
 SCBB_CHECK_MIN_INTERVAL = timedelta(seconds=5)
 # Anzeige-Zeitzone für die Monitoring-Seite (Speicherung bleibt UTC, TIME_ZONE-Setting).
 SCBB_DISPLAY_TZ = ZoneInfo("Europe/Berlin")
 
 
-def perform_scbb_check():
-    """Ruft SCBB_TARGET_URL auf, misst die Antwortzeit und speichert einen ScbbCheck-Datensatz."""
+def perform_scbb_check(site):
+    """Ruft die URL der Homepage `site` auf, misst die Antwortzeit und speichert einen ScbbCheck-Datensatz."""
+    url = SCBB_TARGETS[site]
     start = time.monotonic()
     status_code = None
     error = ""
     try:
-        response = requests.get(SCBB_TARGET_URL, headers=CHESS_MAG_CHECK_HEADERS, timeout=SCBB_CHECK_TIMEOUT)
+        response = requests.get(url, headers=CHESS_MAG_CHECK_HEADERS, timeout=SCBB_CHECK_TIMEOUT)
         status_code = response.status_code
     except requests.RequestException as exc:
         error = str(exc)[:255]
-        logger.warning(f"SCBB-Check: {SCBB_TARGET_URL} nicht erreichbar: {exc}")
+        logger.warning(f"SCBB-Check: {url} nicht erreichbar: {exc}")
 
     response_time_ms = round((time.monotonic() - start) * 1000)
     return ScbbCheck.objects.create(
+        site=site,
         status_code=status_code,
         response_time_ms=response_time_ms,
         error=error,
     )
 
 
+def _scbb_check_throttled(site):
+    """Letzter Check von `site`, falls er jünger als SCBB_CHECK_MIN_INTERVAL ist, sonst ein neuer Check."""
+    last_check = ScbbCheck.objects.filter(site=site).order_by('-checked_at').first()
+    if last_check and timezone.now() - last_check.checked_at < SCBB_CHECK_MIN_INTERVAL:
+        return last_check, True
+    return perform_scbb_check(site), False
+
+
 @csrf_exempt
 def scbb_check_api(request):
     """
-    REST-Endpoint, um einen SCBB-Check auszulösen. Bewusst ohne Auth
+    REST-Endpoint, um die SCBB-Checks auszulösen (neue und alte Homepage). Bewusst ohne Auth
     (öffentlich erreichbar), z.B. für curl/Cron: POST /scbb/check/
     CSRF-exempt, damit auch externe curl/Cron-Aufrufe ohne Session-Cookie
     funktionieren.
@@ -661,53 +662,47 @@ def scbb_check_api(request):
     if request.method != 'POST':
         return HttpResponseNotAllowed(['POST'])
 
-    last_check = ScbbCheck.objects.order_by('-checked_at').first()
-    if last_check and timezone.now() - last_check.checked_at < SCBB_CHECK_MIN_INTERVAL:
-        check = last_check
-        throttled = True
-    else:
-        check = perform_scbb_check()
-        throttled = False
+    result = {}
+    for site in SCBB_TARGETS:
+        check, throttled = _scbb_check_throttled(site)
+        result[site] = {
+            'url': SCBB_TARGETS[site],
+            'checked_at': check.checked_at.isoformat(),
+            'status_code': check.status_code,
+            'response_time_ms': check.response_time_ms,
+            'error': check.error,
+            'throttled': throttled,
+        }
+    return JsonResponse(result)
 
-    return JsonResponse({
-        'checked_at': check.checked_at.isoformat(),
-        'status_code': check.status_code,
-        'response_time_ms': check.response_time_ms,
-        'error': check.error,
-        'throttled': throttled,
-    })
+
+def _scbb_site_context(site):
+    """Daten einer Homepage für die Monitoring-Seite (Zeiten in Berlin-Zeit, aktive timezone.override)."""
+    qs = ScbbCheck.objects.filter(site=site)
+    checks = list(reversed(qs.order_by('-checked_at')[:200]))  # chronologisch für den Zeitverlauf
+
+    status_counts = qs.values('status_code').annotate(count=Count('id')).order_by('-count')
+    return {
+        'key': site,
+        'label': dict(ScbbCheck.SITE_CHOICES)[site],
+        'target_url': SCBB_TARGETS[site],
+        'latest_check': checks[-1] if checks else None,
+        'total_checks': qs.count(),
+        'chart': {
+            'status_labels': [str(r['status_code']) if r['status_code'] is not None else 'Fehler' for r in status_counts],
+            'status_data': [r['count'] for r in status_counts],
+            'rt_labels': [timezone.localtime(c.checked_at).strftime('%d.%m. %H:%M') for c in checks],
+            'rt_data': [c.response_time_ms for c in checks],
+        },
+        'failed_checks': list(qs.exclude(status_code=200).order_by('-checked_at')[:10]),
+    }
 
 
 def scbb_monitor_view(request):
-    """Öffentliche Monitoring-Seite für https://scbb.de/ — Button + Diagramme."""
+    """Öffentliche Monitoring-Seite der Vereins-Homepages — Button + Diagramme, links neu, rechts alt."""
     with timezone.override(SCBB_DISPLAY_TZ):
-        checks = ScbbCheck.objects.order_by('-checked_at')[:200]
-        checks = list(reversed(checks))  # chronologisch für den Zeitverlauf
-
-        status_counts = (
-            ScbbCheck.objects.values('status_code')
-            .annotate(count=Count('id'))
-            .order_by('-count')
-        )
-        status_labels = [str(row['status_code']) if row['status_code'] is not None else 'Fehler' for row in status_counts]
-        status_data = [row['count'] for row in status_counts]
-
-        # In Berlin-Zeit (statt gespeicherter UTC) für die Anzeige umrechnen.
-        response_time_labels = [timezone.localtime(c.checked_at).strftime('%d.%m. %H:%M') for c in checks]
-        response_time_data = [c.response_time_ms for c in checks]
-
-        failed_checks = list(
-            ScbbCheck.objects.exclude(status_code=200).order_by('-checked_at')[:10]
-        )
-
-        context = {
-            'target_url': SCBB_TARGET_URL,
-            'latest_check': checks[-1] if checks else None,
-            'status_labels': status_labels,
-            'status_data': status_data,
-            'response_time_labels': response_time_labels,
-            'response_time_data': response_time_data,
-            'total_checks': ScbbCheck.objects.count(),
-            'failed_checks': failed_checks,
-        }
-        return render(request, 'homepage/scbb.html', context)
+        sites = [_scbb_site_context(site) for site in SCBB_TARGETS]
+        return render(request, 'homepage/scbb.html', {
+            'sites': sites,
+            'charts': {s['key']: s['chart'] for s in sites},
+        })

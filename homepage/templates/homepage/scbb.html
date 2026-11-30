@@ -4,121 +4,129 @@
 {% block title %}SCBB Monitoring{% endblock %}
 
 {% block content %}
-<div class="container mt-4">
+<div class="container-fluid mt-4 px-lg-4">
     <h2>SCBB Monitoring</h2>
-    <p class="text-muted">
-        Erreichbarkeit von <a href="{{ target_url }}" target="_blank" rel="noopener">{{ target_url }}</a>
-        — {{ total_checks }} Check{{ total_checks|pluralize:"s" }} bisher.
-    </p>
+    <p class="text-muted">Erreichbarkeit und Antwortzeiten der Vereins-Homepages – links die neue, rechts die alte. Zeiten in Berlin-Zeit.</p>
 
     <button id="scbb-check-btn" class="btn btn-primary mb-3" type="button">
         Jetzt prüfen
     </button>
     <span id="scbb-check-status" class="ms-2 text-muted"></span>
 
-    <div class="card mb-4">
-        <div class="card-body">
-            <h5 class="card-title">Letzter Check <span class="text-muted small fw-normal">(Berlin-Zeit)</span></h5>
-            {% if latest_check %}
-                <p id="scbb-latest" class="mb-0">
-                    {{ latest_check.checked_at|date:"d.m.Y H:i:s" }} —
-                    Status: <strong>{{ latest_check.status_code|default:"Fehler" }}</strong>,
-                    Antwortzeit: <strong>{{ latest_check.response_time_ms }} ms</strong>
-                    {% if latest_check.error %}<br><span class="text-danger">{{ latest_check.error }}</span>{% endif %}
-                </p>
-            {% else %}
-                <p id="scbb-latest" class="mb-0 text-muted">Noch keine Checks vorhanden.</p>
-            {% endif %}
-        </div>
-    </div>
-
     <div class="row">
-        <div class="col-md-5 mb-4">
-            <div class="card h-100">
-                <div class="card-header">HTTP-Statuscodes</div>
-                <div class="card-body">
-                    <canvas id="statusChart"></canvas>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-7 mb-4">
-            <div class="card h-100">
-                <div class="card-header">Antwortzeiten (letzte {{ response_time_labels|length }} Checks)</div>
-                <div class="card-body">
-                    <canvas id="responseTimeChart"></canvas>
-                </div>
-            </div>
-        </div>
-    </div>
+        {% for site in sites %}
+        <div class="col-lg-6 mb-4" id="scbb-{{ site.key }}">
+            <h3 class="h4 mb-1">{{ site.label }}</h3>
+            <p class="text-muted small">
+                <a href="{{ site.target_url }}" target="_blank" rel="noopener">{{ site.target_url }}</a>
+                — {{ site.total_checks }} Check{{ site.total_checks|pluralize:"s" }} bisher.
+            </p>
 
-    <div class="card mb-4">
-        <div class="card-header">Letzte Fehler <span class="text-muted small fw-normal">(max. 10, ohne Status 200)</span></div>
-        <div class="card-body">
-            {% if failed_checks %}
-                <table class="table table-sm mb-0">
-                    <thead>
-                        <tr><th>Wann</th><th>Was</th></tr>
-                    </thead>
-                    <tbody>
-                        {% for check in failed_checks %}
-                        <tr>
-                            <td>{{ check.checked_at|date:"d.m.Y H:i:s" }}</td>
-                            <td>
-                                Status: <strong>{{ check.status_code|default:"Fehler" }}</strong>
-                                {% if check.error %}<br><span class="text-danger small">{{ check.error }}</span>{% endif %}
-                            </td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            {% else %}
-                <p class="mb-0 text-muted">Keine Fehler bisher.</p>
-            {% endif %}
+            <div class="card mb-3">
+                <div class="card-body">
+                    <h5 class="card-title">Letzter Check</h5>
+                    {% if site.latest_check %}
+                        <p class="mb-0">
+                            {{ site.latest_check.checked_at|date:"d.m.Y H:i:s" }} —
+                            Status: <strong>{{ site.latest_check.status_code|default:"Fehler" }}</strong>,
+                            Antwortzeit: <strong>{{ site.latest_check.response_time_ms }} ms</strong>
+                            {% if site.latest_check.error %}<br><span class="text-danger">{{ site.latest_check.error }}</span>{% endif %}
+                        </p>
+                    {% else %}
+                        <p class="mb-0 text-muted">Noch keine Checks vorhanden.</p>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="card mb-3">
+                <div class="card-header">Antwortzeiten (letzte {{ site.chart.rt_labels|length }} Checks)</div>
+                <div class="card-body">
+                    <canvas id="rtChart-{{ site.key }}"></canvas>
+                </div>
+            </div>
+
+            <div class="row">
+                <div class="col-md-5 mb-3">
+                    <div class="card h-100">
+                        <div class="card-header">HTTP-Statuscodes</div>
+                        <div class="card-body">
+                            <canvas id="statusChart-{{ site.key }}"></canvas>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-7 mb-3">
+                    <div class="card h-100">
+                        <div class="card-header">Letzte Fehler <span class="text-muted small fw-normal">(max. 10, ohne Status 200)</span></div>
+                        <div class="card-body">
+                            {% if site.failed_checks %}
+                                <table class="table table-sm mb-0">
+                                    <thead>
+                                        <tr><th>Wann</th><th>Was</th></tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for check in site.failed_checks %}
+                                        <tr>
+                                            <td>{{ check.checked_at|date:"d.m.Y H:i:s" }}</td>
+                                            <td>
+                                                Status: <strong>{{ check.status_code|default:"Fehler" }}</strong>
+                                                {% if check.error %}<br><span class="text-danger small">{{ check.error }}</span>{% endif %}
+                                            </td>
+                                        </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            {% else %}
+                                <p class="mb-0 text-muted">Keine Fehler bisher.</p>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
+        {% endfor %}
     </div>
 </div>
 
-{{ status_labels|json_script:"status-labels" }}
-{{ status_data|json_script:"status-data" }}
-{{ response_time_labels|json_script:"response-time-labels" }}
-{{ response_time_data|json_script:"response-time-data" }}
+{{ charts|json_script:"scbb-charts" }}
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script>
 (function () {
-    const statusLabels = JSON.parse(document.getElementById('status-labels').textContent);
-    const statusData = JSON.parse(document.getElementById('status-data').textContent);
-    const rtLabels = JSON.parse(document.getElementById('response-time-labels').textContent);
-    const rtData = JSON.parse(document.getElementById('response-time-data').textContent);
+    const charts = JSON.parse(document.getElementById('scbb-charts').textContent);
+    // Gleiche y-Achse für beide Seiten, damit die Antwortzeiten direkt vergleichbar sind.
+    const allRt = Object.values(charts).flatMap((c) => c.rt_data).filter((v) => v !== null);
+    const yMax = allRt.length ? Math.ceil(Math.max(...allRt) * 1.1 / 100) * 100 : undefined;
 
-    new Chart(document.getElementById('statusChart'), {
-        type: 'pie',
-        data: {
-            labels: statusLabels,
-            datasets: [{
-                data: statusData,
-                backgroundColor: ['#198754', '#dc3545', '#ffc107', '#0d6efd', '#6c757d', '#20c997'],
-            }],
-        },
-    });
+    for (const [key, c] of Object.entries(charts)) {
+        new Chart(document.getElementById('statusChart-' + key), {
+            type: 'pie',
+            data: {
+                labels: c.status_labels,
+                datasets: [{
+                    data: c.status_data,
+                    backgroundColor: ['#198754', '#dc3545', '#ffc107', '#0d6efd', '#6c757d', '#20c997'],
+                }],
+            },
+        });
 
-    new Chart(document.getElementById('responseTimeChart'), {
-        type: 'line',
-        data: {
-            labels: rtLabels,
-            datasets: [{
-                label: 'Antwortzeit (ms)',
-                data: rtData,
-                borderColor: '#0d6efd',
-                backgroundColor: 'rgba(13,110,253,0.15)',
-                tension: 0.2,
-                fill: true,
-            }],
-        },
-        options: {
-            scales: { y: { beginAtZero: true, title: { display: true, text: 'ms' } } },
-        },
-    });
+        new Chart(document.getElementById('rtChart-' + key), {
+            type: 'line',
+            data: {
+                labels: c.rt_labels,
+                datasets: [{
+                    label: 'Antwortzeit (ms)',
+                    data: c.rt_data,
+                    borderColor: '#0d6efd',
+                    backgroundColor: 'rgba(13,110,253,0.15)',
+                    tension: 0.2,
+                    fill: true,
+                }],
+            },
+            options: {
+                scales: { y: { beginAtZero: true, max: yMax, title: { display: true, text: 'ms' } } },
+            },
+        });
+    }
 
     document.getElementById('scbb-check-btn').addEventListener('click', function () {
         const btn = this;

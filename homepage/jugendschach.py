@@ -9,6 +9,9 @@ DRIVE_AUFNAHMEANTRAG = "https://drive.google.com/file/d/1CGJVcT7w2cBvCX3kPqpgOnW
 DRIVE_LEITFADEN_MF = "https://drive.google.com/file/d/1gSEdgQMhUn1DR3beZbm5pognXjd4KecE/view?usp=sharing"
 
 CLUB_HOMEPAGE = "https://scbb.de"
+# /jugendschach/ und /jugendschach/training/ leiten hierher weiter (nach dem Domain-Umzug anpassen).
+NEUE_JUGENDSEITE = "https://schachclub-bonn-beuel-iwkfls8goq.live-website.com/jugend/"
+NEUE_TRAININGSSEITE = NEUE_JUGENDSEITE + "training/"
 INSTAGRAM = "https://www.instagram.com/schachclub_bonn_beuel/"
 JUGEND_MAIL = "sccb.jugendschach@gmail.com"
 

@@ -97,7 +97,12 @@ class HistChessMagazine(models.Model):
 
 
 class ScbbCheck(models.Model):
-    """Ergebnis eines Erreichbarkeits-Checks von https://scbb.de/ (Homepage des Schachvereins)."""
+    """Ergebnis eines Erreichbarkeits-Checks einer Homepage des Schachvereins (alt: scbb.de, neu: WordPress bei IONOS)."""
+    SITE_ALT = 'alt'
+    SITE_NEU = 'neu'
+    SITE_CHOICES = [(SITE_NEU, 'Neue Homepage'), (SITE_ALT, 'Alte Homepage')]
+
+    site = models.CharField(max_length=3, choices=SITE_CHOICES, default=SITE_ALT, db_index=True)
     checked_at = models.DateTimeField(default=timezone.now, db_index=True)
     status_code = models.PositiveSmallIntegerField(null=True, blank=True, help_text="HTTP-Statuscode, leer bei Verbindungsfehler/Timeout.")
     response_time_ms = models.PositiveIntegerField(null=True, blank=True)
@@ -110,7 +115,7 @@ class ScbbCheck(models.Model):
 
     def __str__(self):
         status = self.status_code if self.status_code is not None else "Fehler"
-        return f"{self.checked_at:%Y-%m-%d %H:%M:%S} — {status}"
+        return f"{self.checked_at:%Y-%m-%d %H:%M:%S} — {self.site} — {status}"
 
 
 class ChessPosition(models.Model):
