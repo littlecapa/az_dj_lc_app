@@ -35,10 +35,10 @@ class ChessPositionAdmin(admin.ModelAdmin):
 
 @admin.register(ScbbCheck)
 class ScbbCheckAdmin(admin.ModelAdmin):
-    list_display  = ('checked_at', 'site', 'status_code', 'response_time_ms', 'error')
+    list_display  = ('checked_at', 'site', 'status_code', 'response_time_ms', 'server_time_ms', 'samples', 'error')
     list_filter   = ('site', 'status_code')
     ordering      = ('-checked_at',)
-    readonly_fields = ('checked_at', 'site', 'status_code', 'response_time_ms', 'error')
+    readonly_fields = ('checked_at', 'site', 'status_code', 'response_time_ms', 'server_time_ms', 'samples', 'error')
 
 @admin.register(JugendTermin)
 class JugendTerminAdmin(admin.ModelAdmin):

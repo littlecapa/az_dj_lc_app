@@ -58,9 +58,12 @@ class JugendschachTests(TestCase):
 @override_settings(STORAGES={'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'}})
 class ScbbMonitorTests(TestCase):
     def _fake_get(self, url, **kwargs):
+        import datetime
         from unittest.mock import Mock
         self.requested.append(url)
-        return Mock(status_code=200 if 'live-website' in url else 503)
+        ms = {1: 900, 2: 100, 3: 200}[self.requested.count(url)]  # erster Aufruf „kalt“
+        return Mock(status_code=200 if 'live-website' in url else 503,
+                    elapsed=datetime.timedelta(milliseconds=ms))
 
     def setUp(self):
         self.requested = []
@@ -74,7 +77,11 @@ class ScbbMonitorTests(TestCase):
         self.assertEqual(set(data), {'neu', 'alt'})
         self.assertEqual(data['neu']['status_code'], 200)
         self.assertEqual(data['alt']['status_code'], 503)
-        self.assertEqual(sorted(self.requested), sorted(SCBB_TARGETS.values()))
+        # neu: 3 Aufrufe, Median der Serverzeit 200 ms; alt: Abbruch nach dem ersten Nicht-200
+        self.assertEqual((data['neu']['samples'], data['neu']['server_time_ms']), (3, 200))
+        self.assertEqual((data['alt']['samples'], data['alt']['server_time_ms']), (1, 900))
+        self.assertEqual(self.requested.count(SCBB_TARGETS['neu']), 3)
+        self.assertEqual(self.requested.count(SCBB_TARGETS['alt']), 1)
         self.assertEqual(ScbbCheck.objects.filter(site='neu').count(), 1)
         self.assertEqual(ScbbCheck.objects.filter(site='alt').count(), 1)
 
@@ -84,12 +91,21 @@ class ScbbMonitorTests(TestCase):
             self.client.post('/scbb/check/')
             data = self.client.post('/scbb/check/').json()
         self.assertTrue(data['neu']['throttled'] and data['alt']['throttled'])
-        self.assertEqual(len(self.requested), 2)
+        self.assertEqual(len(self.requested), 4)
+
+    def test_connection_error_is_recorded(self):
+        from unittest.mock import patch
+        import requests
+        with patch('homepage.views.requests.get', side_effect=requests.ConnectionError('weg')):
+            data = self.client.post('/scbb/check/').json()
+        self.assertIsNone(data['neu']['status_code'])
+        self.assertEqual(data['neu']['error'], 'weg')
+        self.assertIsNone(data['neu']['server_time_ms'])
 
     def test_monitor_page_shows_new_site_left_old_right(self):
         from .models import ScbbCheck
         ScbbCheck.objects.create(site='alt', status_code=503, response_time_ms=900)
-        ScbbCheck.objects.create(site='neu', status_code=200, response_time_ms=250)
+        ScbbCheck.objects.create(site='neu', status_code=200, response_time_ms=250, server_time_ms=180, samples=3)
         response = self.client.get('/scbb/')
         self.assertEqual(response.status_code, 200)
         content = response.content.decode()
@@ -98,3 +114,4 @@ class ScbbMonitorTests(TestCase):
         self.assertContains(response, 'Alte Homepage')
         self.assertContains(response, 'https://scbb.de/')
         self.assertContains(response, 'live-website.com/')
+        self.assertContains(response, 'Server: <strong>180 ms</strong>')

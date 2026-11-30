@@ -18,7 +18,8 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from core.jira_client import JiraClient, JiraApiError
 from telegram_app.libs.telegram_api import send_telegram_message
-import os, logging, time
+import os, logging, statistics, time
+from concurrent.futures import ThreadPoolExecutor
 import requests
 from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
@@ -613,7 +614,11 @@ SCBB_TARGETS = {
     ScbbCheck.SITE_NEU: "https://schachclub-bonn-beuel-iwkfls8goq.live-website.com/",
     ScbbCheck.SITE_ALT: "https://scbb.de/",
 }
-SCBB_CHECK_TIMEOUT = 15
+SCBB_CHECK_TIMEOUT = 10
+# Aufrufe je Check direkt hintereinander; gespeichert wird jeweils der Median (glättet Ausreißer und
+# den ersten „kalten“ Aufruf). Beide Seiten werden parallel geprüft, damit der Endpoint auch im
+# schlechtesten Fall (alle Aufrufe im Timeout) unter dem curl-Limit von 40 s in Cron/Workflow bleibt.
+SCBB_CHECK_SAMPLES = 3
 # Verhindert, dass viele schnell aufeinanderfolgende Aufrufe (Button-Doppelklick,
 # Cron-Fehlkonfiguration) die Seiten mit Requests fluten oder die Tabelle vollmüllen.
 SCBB_CHECK_MIN_INTERVAL = timedelta(seconds=5)
@@ -621,34 +626,48 @@ SCBB_CHECK_MIN_INTERVAL = timedelta(seconds=5)
 SCBB_DISPLAY_TZ = ZoneInfo("Europe/Berlin")
 
 
-def perform_scbb_check(site):
-    """Ruft die URL der Homepage `site` auf, misst die Antwortzeit und speichert einen ScbbCheck-Datensatz."""
+def measure_scbb_site(site):
+    """
+    Ruft die Startseite von `site` SCBB_CHECK_SAMPLES-mal auf (jeweils neue Verbindung) und liefert die
+    Mediane von Gesamtzeit (bis das HTML komplett da ist) und Serverzeit (bis die Antwort-Header da sind,
+    `response.elapsed`). Bricht beim ersten Fehler ab. Kein DB-Zugriff, läuft im Thread.
+    """
     url = SCBB_TARGETS[site]
-    start = time.monotonic()
-    status_code = None
-    error = ""
-    try:
-        response = requests.get(url, headers=CHESS_MAG_CHECK_HEADERS, timeout=SCBB_CHECK_TIMEOUT)
+    totals, server_times = [], []
+    status_code, error = None, ""
+    for _ in range(SCBB_CHECK_SAMPLES):
+        start = time.monotonic()
+        try:
+            response = requests.get(url, headers=CHESS_MAG_CHECK_HEADERS, timeout=SCBB_CHECK_TIMEOUT)
+        except requests.RequestException as exc:
+            error = str(exc)[:255]
+            totals.append(time.monotonic() - start)
+            logger.warning(f"SCBB-Check: {url} nicht erreichbar: {exc}")
+            break
+        totals.append(time.monotonic() - start)
+        server_times.append(response.elapsed.total_seconds())
         status_code = response.status_code
-    except requests.RequestException as exc:
-        error = str(exc)[:255]
-        logger.warning(f"SCBB-Check: {url} nicht erreichbar: {exc}")
+        if status_code != 200:
+            break
 
-    response_time_ms = round((time.monotonic() - start) * 1000)
-    return ScbbCheck.objects.create(
-        site=site,
-        status_code=status_code,
-        response_time_ms=response_time_ms,
-        error=error,
-    )
+    def median_ms(values):
+        return round(statistics.median(values) * 1000) if values else None
+
+    return {
+        'site': site,
+        'status_code': None if error else status_code,
+        'response_time_ms': median_ms(totals),
+        'server_time_ms': median_ms(server_times),
+        'samples': len(totals),
+        'error': error,
+    }
 
 
-def _scbb_check_throttled(site):
-    """Letzter Check von `site`, falls er jünger als SCBB_CHECK_MIN_INTERVAL ist, sonst ein neuer Check."""
-    last_check = ScbbCheck.objects.filter(site=site).order_by('-checked_at').first()
-    if last_check and timezone.now() - last_check.checked_at < SCBB_CHECK_MIN_INTERVAL:
-        return last_check, True
-    return perform_scbb_check(site), False
+def perform_scbb_checks(sites):
+    """Misst die Seiten `sites` parallel und speichert je einen ScbbCheck (DB-Zugriff nur im Haupt-Thread)."""
+    with ThreadPoolExecutor(max_workers=len(sites) or 1) as pool:
+        results = list(pool.map(measure_scbb_site, sites))
+    return {r['site']: ScbbCheck.objects.create(**r) for r in results}
 
 
 @csrf_exempt
@@ -662,16 +681,26 @@ def scbb_check_api(request):
     if request.method != 'POST':
         return HttpResponseNotAllowed(['POST'])
 
+    # Gedrosselt: Seiten, die in den letzten SCBB_CHECK_MIN_INTERVAL schon geprüft wurden, nicht erneut aufrufen.
+    recent = {}
+    for site in SCBB_TARGETS:
+        last_check = ScbbCheck.objects.filter(site=site).order_by('-checked_at').first()
+        if last_check and timezone.now() - last_check.checked_at < SCBB_CHECK_MIN_INTERVAL:
+            recent[site] = last_check
+    fresh = perform_scbb_checks([site for site in SCBB_TARGETS if site not in recent])
+
     result = {}
     for site in SCBB_TARGETS:
-        check, throttled = _scbb_check_throttled(site)
+        check = recent.get(site) or fresh[site]
         result[site] = {
             'url': SCBB_TARGETS[site],
             'checked_at': check.checked_at.isoformat(),
             'status_code': check.status_code,
             'response_time_ms': check.response_time_ms,
+            'server_time_ms': check.server_time_ms,
+            'samples': check.samples,
             'error': check.error,
-            'throttled': throttled,
+            'throttled': site in recent,
         }
     return JsonResponse(result)
 
@@ -693,6 +722,7 @@ def _scbb_site_context(site):
             'status_data': [r['count'] for r in status_counts],
             'rt_labels': [timezone.localtime(c.checked_at).strftime('%d.%m. %H:%M') for c in checks],
             'rt_data': [c.response_time_ms for c in checks],
+            'server_data': [c.server_time_ms for c in checks],
         },
         'failed_checks': list(qs.exclude(status_code=200).order_by('-checked_at')[:10]),
     }

@@ -86,7 +86,9 @@
   Datum/Uhrzeit ohne Zeitzone = Ortszeit; optional Gegner und Links), Startdaten per Migration `homepage.0014`.
 - SCBB-Monitor: `/scbb/` (öffentlich) zeigt Erreichbarkeit und Antwortzeiten der Vereins-Homepages, links neu
   (WordPress bei IONOS), rechts alt (scbb.de); URLs in `SCBB_TARGETS` (`homepage/views.py`), `ScbbCheck.site` = neu/alt.
-  `POST /scbb/check/` prüft beide (Drossel 5 s je Seite); wird von `trigger_price_update.sh` und `update_prices.yml` mit aufgerufen.
+  `POST /scbb/check/` prüft beide parallel (Drossel 5 s je Seite): je Seite 3 Aufrufe (`SCBB_CHECK_SAMPLES`, Timeout 10 s),
+  gespeichert werden Median der Gesamtzeit (`response_time_ms`) und der Serverzeit bis zu den Headern (`server_time_ms`,
+  `response.elapsed`). Worst Case bleibt unter dem curl-Limit 40 s von `trigger_price_update.sh`/`update_prices.yml`, die den Check mit aufrufen.
 - Übersicht: `/menue/` listet alle Bereiche als Kacheln (`homepage/menu.py`, `SECTIONS` mit Zugriffsstufe
   public/login/staff/superuser — gezeigt wird nur, was der Benutzer öffnen darf). Neue Bereiche dort eintragen.
   Kachel-Stil gemeinsam in `homepage/_tiles_style.html` (Fintech, Leisure, Menü). `/leisure/` ist die

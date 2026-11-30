@@ -7,6 +7,9 @@
 <div class="container-fluid mt-4 px-lg-4">
     <h2>SCBB Monitoring</h2>
     <p class="text-muted">Erreichbarkeit und Antwortzeiten der Vereins-Homepages – links die neue, rechts die alte. Zeiten in Berlin-Zeit.</p>
+    <p class="text-muted small">Je Check wird die Startseite mehrmals direkt hintereinander vom Azure-Server abgerufen; gezeigt wird der Median.
+        <strong>Server</strong> = Zeit bis zur ersten Antwort (Verbindungsaufbau + WordPress),
+        <strong>Gesamt</strong> = bis das HTML komplett geladen ist (ohne Bilder/CSS).</p>
 
     <button id="scbb-check-btn" class="btn btn-primary mb-3" type="button">
         Jetzt prüfen
@@ -29,7 +32,9 @@
                         <p class="mb-0">
                             {{ site.latest_check.checked_at|date:"d.m.Y H:i:s" }} —
                             Status: <strong>{{ site.latest_check.status_code|default:"Fehler" }}</strong>,
-                            Antwortzeit: <strong>{{ site.latest_check.response_time_ms }} ms</strong>
+                            {% if site.latest_check.server_time_ms is not None %}Server: <strong>{{ site.latest_check.server_time_ms }} ms</strong>,{% endif %}
+                            Gesamt: <strong>{{ site.latest_check.response_time_ms }} ms</strong>
+                            <span class="text-muted small">(Median aus {{ site.latest_check.samples }})</span>
                             {% if site.latest_check.error %}<br><span class="text-danger">{{ site.latest_check.error }}</span>{% endif %}
                         </p>
                     {% else %}
@@ -114,12 +119,19 @@
             data: {
                 labels: c.rt_labels,
                 datasets: [{
-                    label: 'Antwortzeit (ms)',
+                    label: 'Gesamt (ms)',
                     data: c.rt_data,
                     borderColor: '#0d6efd',
                     backgroundColor: 'rgba(13,110,253,0.15)',
                     tension: 0.2,
                     fill: true,
+                }, {
+                    label: 'Server (ms)',
+                    data: c.server_data,
+                    borderColor: '#fd7e14',
+                    backgroundColor: 'rgba(253,126,20,0.1)',
+                    tension: 0.2,
+                    fill: false,
                 }],
             },
             options: {

@@ -105,7 +105,9 @@ class ScbbCheck(models.Model):
     site = models.CharField(max_length=3, choices=SITE_CHOICES, default=SITE_ALT, db_index=True)
     checked_at = models.DateTimeField(default=timezone.now, db_index=True)
     status_code = models.PositiveSmallIntegerField(null=True, blank=True, help_text="HTTP-Statuscode, leer bei Verbindungsfehler/Timeout.")
-    response_time_ms = models.PositiveIntegerField(null=True, blank=True)
+    response_time_ms = models.PositiveIntegerField(null=True, blank=True, help_text="Median der Gesamtzeit (bis das HTML komplett da ist).")
+    server_time_ms = models.PositiveIntegerField(null=True, blank=True, help_text="Median der Zeit bis zu den Antwort-Headern (Verbindung + Server). Leer bei alten Checks.")
+    samples = models.PositiveSmallIntegerField(default=1, help_text="Anzahl der Aufrufe, aus denen der Median stammt.")
     error = models.CharField(max_length=255, blank=True)
 
     class Meta:
