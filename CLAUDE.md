@@ -100,7 +100,8 @@
   Sperre. Abmelden ist Soft-Delete. Online-Anmeldung bis Turniertag 18:00 (`Turnier.anmeldeschluss`).
   Jede Änderung (Spieler, Admin, Fehlversuch, Löschen) als `Protokoll` (vorher/nachher als JSON, nicht änderbar).
   CORS: Vereinsdomains in `SCBB_ANMELDUNG_ORIGINS` (settings) gelten **nur** für `/turnieranmeldung/api/`
-  (`turnieranmeldung/cors.py`, Signal von django-cors-headers). Admin (Django-Admin, Staff mit Rechten auf die App)
+  (`turnieranmeldung/cors.py`, Signal von django-cors-headers); `azureproject/production.py` setzt `MIDDLEWARE`
+  neu und muss `CorsMiddleware` selbst enthalten (Test prüft das). Admin (Django-Admin, Staff mit Rechten auf die App)
   darf alles; Geburtsdatum neu setzen über das Feld im Anmeldungs-Formular. Swiss-Chess-Export
   `/turnieranmeldung/turnier/<id>/export/` (nur Staff) — Format **vorläufig** (CSV `;`, cp1252), anpassen in
   `turnieranmeldung/export.py`, sobald die Beispieldatei des Spielleiters da ist.

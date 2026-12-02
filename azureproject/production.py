@@ -17,6 +17,8 @@ CSRF_COOKIE_SECURE = True
 
 # WhiteNoise configuration
 MIDDLEWARE = [
+    # CORS zuerst (Turnieranmeldung: Vereins-Homepage ruft /turnieranmeldung/api/ auf, siehe turnieranmeldung/cors.py)
+    'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     # Add whitenoise middleware after the security middleware
     'whitenoise.middleware.WhiteNoiseMiddleware',

@@ -190,6 +190,11 @@ class CorsTests(Basis):
         r = self.client.get('/turnieranmeldung/api/turniere/', HTTP_ORIGIN='https://scbb.de')
         self.assertEqual(r.headers.get('Access-Control-Allow-Origin'), 'https://scbb.de')
 
+    def test_produktion_hat_cors_middleware(self):
+        # production.py setzt MIDDLEWARE neu – ohne CorsMiddleware gäbe es live keine CORS-Header
+        from azureproject import production
+        self.assertEqual(production.MIDDLEWARE[0], 'corsheaders.middleware.CorsMiddleware')
+
     def test_vereinsseite_nur_fuer_api(self):
         r = self.client.get('/menue/', HTTP_ORIGIN=VEREIN)
         self.assertNotIn('Access-Control-Allow-Origin', r.headers)
