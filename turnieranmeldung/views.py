@@ -60,7 +60,7 @@ def _text(daten, feld, max_len, pflicht=True, bezeichnung=None):
 def _wertungszahl(daten):
     wert = str(daten.get('wertungszahl') or '').strip()
     if not wert:
-        raise ApiFehler('Bitte die Wertungszahl angeben (ohne DWZ/Elo: 1400).', feld='wertungszahl')
+        raise ApiFehler('Bitte die Wertungszahl angeben (ohne DWZ/Elo: 1000).', feld='wertungszahl')
     if not wert.isdigit() or not 100 <= int(wert) <= 3000:
         raise ApiFehler('Die Wertungszahl muss zwischen 100 und 3000 liegen.', feld='wertungszahl')
     return int(wert)

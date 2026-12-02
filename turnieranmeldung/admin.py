@@ -23,7 +23,7 @@ class AnmeldungForm(forms.ModelForm):
             self.fields[f].required = True
         if not self.instance.pk:
             self.fields['verein'].initial = 'SC Bonn Beuel'
-            self.fields['wertungszahl'].initial = 1400
+            self.fields['wertungszahl'].initial = 1000
 
     def clean_geburtsdatum_neu(self):
         wert = self.cleaned_data.get('geburtsdatum_neu', '').strip()
