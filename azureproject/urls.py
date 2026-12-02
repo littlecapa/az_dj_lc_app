@@ -18,6 +18,7 @@ urlpatterns = [
     path('leisure/', include('leisure.urls')),
     path('events/mcp', LeisureMcpView.as_view()),  # alte MCP-URL, Übergang bis Cowork auf /leisure/mcp umgestellt ist
     path('tasks/', include('tasks.urls')),
+    path('turnieranmeldung/', include('turnieranmeldung.urls')),
     path('telegram/', include('telegram_app.urls')),
     path('', include('core.urls')),
     path('admin/', admin.site.urls),

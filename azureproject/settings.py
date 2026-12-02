@@ -165,6 +165,7 @@ INSTALLED_APPS = [
     'events',  # leer, nur Migrationshistorie (Modelle sind nach leisure umgezogen)
     'leisure',
     'tasks',
+    'turnieranmeldung',
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -189,6 +190,14 @@ REST_FRAMEWORK = {
 
 CORS_ALLOWED_ORIGINS = [
     'https://littlecapa.com',
+]
+
+# Vereins-Homepage SC Bonn Beuel: darf nur die Turnieranmelde-API (/turnieranmeldung/api/) aufrufen,
+# siehe turnieranmeldung/cors.py. Testdomain bei IONOS + endgültige Domain.
+SCBB_ANMELDUNG_ORIGINS = [
+    'https://schachclub-bonn-beuel-iwkfls8goq.live-website.com',
+    'https://scbb.de',
+    'https://www.scbb.de',
 ]
 
 MIDDLEWARE = [

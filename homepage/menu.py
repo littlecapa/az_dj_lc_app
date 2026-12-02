@@ -30,6 +30,8 @@ SECTIONS = [
         ('homepage:jugendschach', '🧒', 'Jugendschach', 'Schachjugend SC Bonn Beuel: Training, Mannschaften, Verein.', 'public'),
         ('homepage:historical-chess-mags', '📚', 'Historical Chess Mags', 'Historische Schachzeitschriften.', 'public'),
         ('homepage:scbb', '📡', 'SCBB-Monitor', 'Überwachung der SCBB-Seite.', 'public'),
+        ('admin:turnieranmeldung_turnier_changelist', '📝', 'Turnieranmeldung',
+         'Voranmeldungen zu Blitz- und Schnellschachturnieren des SCBB, Protokoll, Swiss-Chess-Export.', 'staff'),
     ]),
     ('🙋 Persönlich', [
         ('bp_list', '❤️', 'Blutdruck', 'Messwerte mit CSV-Export.', 'login'),

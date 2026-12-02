@@ -89,6 +89,21 @@
   `POST /scbb/check/` prüft beide parallel (Drossel 5 s je Seite): je Seite 3 Aufrufe (`SCBB_CHECK_SAMPLES`, Timeout 10 s),
   gespeichert werden Median der Gesamtzeit (`response_time_ms`) und der Serverzeit bis zu den Headern (`server_time_ms`,
   `response.elapsed`). Worst Case bleibt unter dem curl-Limit 40 s von `trigger_price_update.sh`/`update_prices.yml`, die den Check mit aufrufen.
+- Turnieranmeldung (SC Bonn Beuel): App `turnieranmeldung`, Voranmeldung zu Blitz- (1. Dienstag) und
+  Schnellschachturnieren (2. Dienstag). Die Oberfläche für Spieler liegt **nicht** hier, sondern als Widget auf der
+  Vereins-Homepage (Repo homepage_scbb, `theme/scbb/assets/js/anmeldung.js`); hier nur REST-API, Admin und Export.
+  API öffentlich, ohne Login, CSRF aus: `GET /turnieranmeldung/api/turniere/?art=blitz|schnellschach` (das nächste
+  aktive Turnier je Art, `ANZAHL_TURNIERE` mit Teilnehmern; legt fehlende Turniere der nächsten 70 Tage nach der Regel an,
+  abgesagte = `aktiv=False` bleiben abgesagt), `POST …/api/turniere/<id>/anmelden/`,
+  `POST …/api/anmeldungen/<id>/aendern/` und `…/abmelden/`. Kennwort für Ändern/Abmelden ist das Geburtsdatum
+  (Eingabe TT.MM.JJJJ, TTMMJJJJ geht auch; nur als Hash in `Anmeldung.geburtsdatum_hash`, nie in API oder Export); nach 5 Fehlversuchen 15 Min
+  Sperre. Abmelden ist Soft-Delete. Online-Anmeldung bis Turniertag 18:00 (`Turnier.anmeldeschluss`).
+  Jede Änderung (Spieler, Admin, Fehlversuch, Löschen) als `Protokoll` (vorher/nachher als JSON, nicht änderbar).
+  CORS: Vereinsdomains in `SCBB_ANMELDUNG_ORIGINS` (settings) gelten **nur** für `/turnieranmeldung/api/`
+  (`turnieranmeldung/cors.py`, Signal von django-cors-headers). Admin (Django-Admin, Staff mit Rechten auf die App)
+  darf alles; Geburtsdatum neu setzen über das Feld im Anmeldungs-Formular. Swiss-Chess-Export
+  `/turnieranmeldung/turnier/<id>/export/` (nur Staff) — Format **vorläufig** (CSV `;`, cp1252), anpassen in
+  `turnieranmeldung/export.py`, sobald die Beispieldatei des Spielleiters da ist.
 - Übersicht: `/menue/` listet alle Bereiche als Kacheln (`homepage/menu.py`, `SECTIONS` mit Zugriffsstufe
   public/login/staff/superuser — gezeigt wird nur, was der Benutzer öffnen darf). Neue Bereiche dort eintragen.
   Kachel-Stil gemeinsam in `homepage/_tiles_style.html` (Fintech, Leisure, Menü). `/leisure/` ist die
