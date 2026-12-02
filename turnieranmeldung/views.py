@@ -6,7 +6,7 @@ CSRF ist für die API aus: sie nutzt keine Cookies, der Aufruf kommt per CORS vo
 """
 import json
 
-from django.contrib.admin.views.decorators import staff_member_required
+from django.contrib.auth.decorators import permission_required
 from django.db import transaction
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
@@ -208,9 +208,9 @@ def abmelden(request, daten, pk):
                          'turnier': _turnier_json(anmeldung.turnier)})
 
 
-# ------------------------------------------------------------------ Export (nur Admin)
+# ------------------------------------------------------------------ Export (Turnierleitung und Superuser)
 
-@staff_member_required
+@permission_required('turnieranmeldung.view_turnier', login_url='admin:login')
 @require_GET
 def export(request, pk):
     """GET /turnieranmeldung/turnier/<id>/export/ — Teilnehmerliste für Swiss-Chess."""

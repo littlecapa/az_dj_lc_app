@@ -25,7 +25,7 @@ FINTECH_PATHS = sorted(set(_walk(fintech_urls.urlpatterns, '/fintech/')))
 
 @override_settings(FINTECH_API_KEY='test-key')
 class FintechAdminOnlyTests(TestCase):
-    """Jede URL unter /fintech/ darf nur mit Admin-Login (is_staff) oder API-Key etwas liefern."""
+    """Jede URL unter /fintech/ darf nur mit Superuser-Login oder API-Key etwas liefern."""
 
     def assert_blocked(self, path, method, response):
         allowed = {401, 403, 405}
@@ -48,12 +48,16 @@ class FintechAdminOnlyTests(TestCase):
         self.client.force_login(User.objects.create_user('crew', password='pw'))
         self.check_all()
 
+    def test_staff_without_superuser_blocked_everywhere(self):
+        self.client.force_login(User.objects.create_user('turnierleitung', password='pw', is_staff=True))
+        self.check_all()
+
     def test_wrong_api_key_blocked(self):
         r = self.client.get('/fintech/api/securities/DE0005140008/price', HTTP_X_API_KEY='falsch')
         self.assertEqual(r.status_code, 401)
 
-    def test_staff_gets_through(self):
-        self.client.force_login(User.objects.create_user('littlecapa', password='pw', is_staff=True))
+    def test_superuser_gets_through(self):
+        self.client.force_login(User.objects.create_superuser('littlecapa', password='pw'))
         self.assertEqual(self.client.get('/fintech/backup/').status_code, 200)
         self.assertEqual(self.client.get('/fintech/api/news').status_code, 200)
 
@@ -78,7 +82,7 @@ class McpServerTests(TestCase):
         r = self.client.post('/fintech/mcp', data='{}', content_type='application/json', HTTP_X_API_KEY='test-key')
         self.assertEqual(r.status_code, 401)
         # Admin-Session ebenfalls nicht
-        self.client.force_login(User.objects.create_user('littlecapa', password='pw', is_staff=True))
+        self.client.force_login(User.objects.create_superuser('littlecapa', password='pw'))
         r = self.client.post('/fintech/mcp', data='{}', content_type='application/json')
         self.assertEqual(r.status_code, 401)
 
@@ -207,7 +211,7 @@ class IsinChangeTests(TestCase):
         from fintech.models import (
             Asset, FondHolding, Holdings, NewsEvent, Price, PriceAlarm, Watchlist, WatchlistEntry,
         )
-        self.user = User.objects.create_user('littlecapa', password='pw', is_staff=True)
+        self.user = User.objects.create_superuser('littlecapa', password='pw')
         self.asset = Asset.objects.create(
             isin=self.OLD, wkn='PFSE21', symbol='XETR-PFSE', name='Pfisterer Holding',
             price_fetch_blocked=True, price_fetch_failing_since=timezone.now(),
@@ -428,7 +432,7 @@ class PortfolioSnapshotTests(TestCase):
     def test_history_page(self):
         from fintech.services import save_portfolio_snapshot
         save_portfolio_snapshot()
-        self.client.force_login(User.objects.create_user('littlecapa', password='pw', is_staff=True))
+        self.client.force_login(User.objects.create_superuser('littlecapa', password='pw'))
         r = self.client.get('/fintech/history/')
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, 'history-data')

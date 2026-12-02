@@ -48,7 +48,7 @@ def _is_authorized(request) -> bool:
         return True
     if api_key and request.GET.get("api_key", "") == api_key:
         return True
-    return request.user.is_active and request.user.is_staff
+    return request.user.is_active and request.user.is_superuser
 
 
 def _dec(value) -> Optional[str]:

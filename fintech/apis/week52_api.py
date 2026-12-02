@@ -44,7 +44,7 @@ def _is_authorized(request) -> bool:
     api_key = request.headers.get("X-Api-Key", "")
     if api_key and api_key == getattr(settings, "FINTECH_API_KEY", None):
         return True
-    return request.user.is_authenticated and request.user.is_staff
+    return request.user.is_authenticated and request.user.is_superuser
 
 
 # ---------------------------------------------------------------------------

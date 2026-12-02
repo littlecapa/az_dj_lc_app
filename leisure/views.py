@@ -1,7 +1,7 @@
 import datetime
 
 from django.contrib import messages
-from django.contrib.admin.views.decorators import staff_member_required
+from core.access import superuser_required
 from django.core.exceptions import ValidationError
 from django.db.models import Count
 from django.shortcuts import redirect, render
@@ -20,9 +20,9 @@ PAGES = {
 
 
 def index(request):
-    """Kachel-Übersicht von Leisure. Öffentlich ist nur die Abstimmung, alles andere sehen nur Staff-User."""
+    """Kachel-Übersicht von Leisure. Öffentlich ist nur die Abstimmung, alles andere sieht nur der Superuser."""
     context = {}
-    if request.user.is_staff:
+    if request.user.is_superuser:
         pending = dict(Suggestion.objects.filter(status=Suggestion.Status.PENDING)
                        .values_list('kind').annotate(n=Count('pk')))
         context = {
@@ -80,17 +80,17 @@ def _review(request, kind):
         'decided': decided.order_by('-decided_at')[:10], 'ratings': range(10, 0, -1)})
 
 
-@staff_member_required
+@superuser_required
 def new_artists(request):
     return _review(request, Suggestion.Kind.ARTIST)
 
 
-@staff_member_required
+@superuser_required
 def new_venues(request):
     return _review(request, Suggestion.Kind.VENUE)
 
 
-@staff_member_required
+@superuser_required
 def new_events(request):
     return _review(request, Suggestion.Kind.EVENT)
 

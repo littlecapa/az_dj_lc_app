@@ -414,10 +414,12 @@ class LeisureIndexTests(TestCase):
         self.assertContains(response, 'href="/leisure/new_events/voting"')
         self.assertNotContains(response, 'href="/leisure/new_events"')
 
-    def test_staff_sees_tiles_with_counts(self):
+    def test_only_superuser_sees_tiles_with_counts(self):
         Suggestion.objects.create(kind=Suggestion.Kind.EVENT, name='Sting @ Arena di Verona, 2099-07-14',
                                   payload={'artist': 'Sting', 'venue': 'Arena di Verona', 'date': '2099-07-14'})
         self.client.force_login(User.objects.create_user('staff', password='x', is_staff=True))
+        self.assertNotContains(self.client.get('/leisure/'), 'href="/leisure/new_events"')
+        self.client.force_login(User.objects.create_superuser('admin', password='x'))
         response = self.client.get('/leisure/')
         self.assertContains(response, 'href="/leisure/new_events"')
         self.assertContains(response, 'href="/admin/leisure/artist/"')

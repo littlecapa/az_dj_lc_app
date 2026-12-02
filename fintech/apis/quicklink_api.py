@@ -28,7 +28,7 @@ def _is_authorized(request) -> bool:
     api_key = getattr(settings, "FINTECH_API_KEY", None)
     if api_key and request.headers.get("X-Api-Key", "") == api_key:
         return True
-    return request.user.is_active and request.user.is_staff
+    return request.user.is_active and request.user.is_superuser
 
 
 @method_decorator(csrf_exempt, name='dispatch')

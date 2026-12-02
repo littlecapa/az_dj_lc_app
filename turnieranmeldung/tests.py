@@ -260,3 +260,56 @@ class AdminUndExportTests(Basis):
                     '/admin/turnieranmeldung/anmeldung/', '/admin/turnieranmeldung/anmeldung/add/',
                     '/admin/turnieranmeldung/protokoll/'):
             self.assertEqual(self.client.get(url).status_code, 200, url)
+
+
+class TurnierleitungTests(Basis):
+    """Das Staff-Konto der Turnierleitung (Migration 0003) sieht nur die Turnieranmeldung und die öffentlichen Seiten."""
+
+    def setUp(self):
+        super().setUp()
+        self.anmelden()
+        self.user = User.objects.get(username='Basilius')
+        self.client.force_login(self.user)
+
+    def test_konto_aus_migration(self):
+        self.assertTrue(self.user.is_staff)
+        self.assertFalse(self.user.is_superuser)
+        self.assertFalse(self.user.has_usable_password())
+        self.assertEqual(list(self.user.groups.values_list('name', flat=True)), ['Turnierleitung'])
+
+    def test_turnieranmeldung_voll_bedienbar(self):
+        a = Anmeldung.objects.get(vorname='Anna')
+        for url in ('/admin/', '/admin/turnieranmeldung/turnier/', f'/admin/turnieranmeldung/turnier/{self.turnier.id}/change/',
+                    '/admin/turnieranmeldung/anmeldung/', '/admin/turnieranmeldung/anmeldung/add/',
+                    f'/admin/turnieranmeldung/anmeldung/{a.id}/delete/', '/admin/turnieranmeldung/protokoll/',
+                    f'/turnieranmeldung/turnier/{self.turnier.id}/export/', '/admin/password_change/'):
+            self.assertEqual(self.client.get(url).status_code, 200, url)
+        r = self.client.post(f'/admin/turnieranmeldung/anmeldung/{a.id}/change/', {
+            'turnier': self.turnier.id, 'vorname': 'Anna', 'name': 'Muster', 'verein': 'SC Bonn Beuel',
+            'wertungszahl': '1600', 'status': 'angemeldet'})
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(Protokoll.objects.filter(aktion='geaendert', durch='Admin: Basilius').exists())
+
+    def test_andere_admin_bereiche_gesperrt(self):
+        for url in ('/admin/auth/user/', '/admin/auth/group/', '/admin/fintech/', '/admin/leisure/', '/admin/tasks/'):
+            self.assertIn(self.client.get(url).status_code, (403, 404), url)
+        index = self.client.get('/admin/').content.decode()
+        self.assertIn('/admin/turnieranmeldung/', index)
+        self.assertNotIn('/admin/fintech/', index)
+        self.assertNotIn('/admin/auth/', index)
+
+    def test_private_bereiche_gesperrt(self):
+        for url in ('/fintech/', '/fintech/backup/', '/fintech/api/news', '/tasks/', '/mcp/', '/mcp/scalable/',
+                    '/jira/', '/telegram/', '/api-overview/', '/leisure/new_events', '/monitoring/', '/health/bp/',
+                    '/health/bp/export/', '/rezepte/import/'):
+            r = self.client.get(url)
+            if r.status_code == 302:
+                self.assertIn('/login/', r['Location'], url)
+            else:
+                self.assertIn(r.status_code, (401, 403, 404), url)
+
+    def test_menue_zeigt_turnieranmeldung(self):
+        r = self.client.get('/menue/')
+        self.assertContains(r, 'href="/admin/turnieranmeldung/turnier/"')
+        self.assertNotContains(r, 'href="/tasks/"')
+        self.assertNotContains(r, 'href="/mcp/"')

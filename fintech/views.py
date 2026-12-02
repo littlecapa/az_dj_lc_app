@@ -1,4 +1,4 @@
-from django.contrib.admin.views.decorators import staff_member_required
+from core.access import superuser_required
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import JsonResponse, HttpResponse
 from django.conf import settings
@@ -56,11 +56,11 @@ def _demo_filter(holdings, demo: bool):
 
 def staff_required_unless_demo(view_func):
     """
-    Wie @staff_member_required (nur Admin-Login), außer die View wurde über die
+    Wie @superuser_required (nur Inhaber), außer die View wurde über die
     /demo/fintech/-URLs aufgerufen (erkennbar am 'demo=True'-URL-Kwarg) — dort ist
     kein Login nötig, siehe fintech/urls_demo.py.
     """
-    protected = staff_member_required(view_func)
+    protected = superuser_required(view_func)
 
     @wraps(view_func)
     def wrapper(request, *args, **kwargs):
@@ -346,12 +346,12 @@ def portfolio_overall_stocks(request, demo=False):
     })
 
 
-@staff_member_required
+@superuser_required
 def test_api(request):
     return render(request, 'fintech/test_api.html')
 
 
-@staff_member_required
+@superuser_required
 def test_api_lookup(request):
     """AJAX: ISIN → Asset-Name aus DB."""
     isin = request.GET.get('isin', '').strip().upper()
@@ -364,7 +364,7 @@ def test_api_lookup(request):
     })
 
 
-@staff_member_required
+@superuser_required
 def test_api_run(request):
     """AJAX: führt eine API-Aktion aus und gibt Ergebnisse aller Provider zurück."""
     if request.method != 'POST':
@@ -620,7 +620,7 @@ def fintech_index(request, demo=False):
     return render(request, 'fintech/index.html')
 
 
-@staff_member_required
+@superuser_required
 def trigger_update_prices(request):
     if request.method != 'POST':
         from django.http import HttpResponseNotAllowed
@@ -633,7 +633,7 @@ def trigger_update_prices(request):
     return redirect('fintech:fintech-index')
 
 
-@staff_member_required
+@superuser_required
 def trigger_update_etf_holdings(request):
     if request.method != 'POST':
         from django.http import HttpResponseNotAllowed
@@ -646,7 +646,7 @@ def trigger_update_etf_holdings(request):
     return redirect('fintech:fintech-index')
 
 
-@staff_member_required
+@superuser_required
 def trigger_update_news(request):
     if request.method != 'POST':
         from django.http import HttpResponseNotAllowed
@@ -659,7 +659,7 @@ def trigger_update_news(request):
     return redirect('fintech:fintech-index')
 
 
-@staff_member_required
+@superuser_required
 def trigger_refresh_week52(request):
     """Löscht alle abgelaufenen/ungültigen 52W-Einträge, damit sie beim nächsten
     Aufruf von /fintech/overall/ frisch von Yahoo/Comdirect geholt werden."""
@@ -684,7 +684,7 @@ def trigger_refresh_week52(request):
 
 
 @never_cache
-@staff_member_required
+@superuser_required
 def clean_up(request):
     """Wartungswerkzeuge für Asset-Daten (Price Fetch Blocker zurücksetzen, DB-Cleanup)."""
     result = None
@@ -705,7 +705,7 @@ def clean_up(request):
 
 
 @never_cache
-@staff_member_required
+@superuser_required
 def isin_change(request):
     """ISIN-Wechsel eines Assets (z.B. 1:1-Umtausch in neue Aktien): alte und neue
     ISIN eingeben, als Dry-Run prüfen, ausführen. Logik in fintech/isin_change.py
@@ -758,13 +758,13 @@ def _model_to_csv_bytes(model) -> bytes:
     return buf.getvalue().encode("utf-8-sig")
 
 
-@staff_member_required
+@superuser_required
 def backup_page(request):
     return render(request, "fintech/backup.html")
 
 
 @never_cache
-@staff_member_required
+@superuser_required
 def backup_download(request):
     mode = "kurse" if request.GET.get("mode") == "kurse" else "alle"
     models_to_export = BACKUP_MODELS_KURSE if mode == "kurse" else BACKUP_MODELS_ALL
@@ -780,7 +780,7 @@ def backup_download(request):
 
 
 def portfolio_export(request):
-    if not (_is_api_key_valid(request) or (request.user.is_active and request.user.is_staff)):
+    if not (_is_api_key_valid(request) or (request.user.is_active and request.user.is_superuser)):
         return JsonResponse({"error": "Unauthorized"}, status=401)
 
     fmt = request.GET.get("format", "json")
@@ -878,7 +878,7 @@ def _save_yahoo_symbol(asset, symbol: str) -> None:
 
 
 def watchlist_export(request):
-    if not (_is_api_key_valid(request) or (request.user.is_active and request.user.is_staff)):
+    if not (_is_api_key_valid(request) or (request.user.is_active and request.user.is_superuser)):
         return JsonResponse({"error": "Unauthorized"}, status=401)
 
     D = DecimalField(max_digits=10, decimal_places=4)
@@ -917,7 +917,7 @@ def watchlist_export(request):
     return render(request, "fintech/portfolio_export.html", {"json_str": json_str})
 
 @never_cache
-@staff_member_required
+@superuser_required
 def portfolio_import(request):
     call_command("update_prices")  # Preise vor Import aktualisieren, damit sie in der UI direkt sichtbar sind
     if request.method == "POST":
@@ -983,7 +983,7 @@ _WATCHLIST_IMPORT_EXAMPLE = json.dumps([
 
 
 @never_cache
-@staff_member_required
+@superuser_required
 def watchlist_import(request):
     if request.method != "POST":
         return render(request, "fintech/watchlist_import.html", {
@@ -1277,7 +1277,7 @@ def portfolio_winners(request, demo=False):
 
 
 @never_cache
-@staff_member_required
+@superuser_required
 def portfolio_history(request):
     """Linienkurven der täglich gesicherten Winner-Summary (PortfolioSnapshot)."""
     from .models import PortfolioSnapshot
@@ -1562,7 +1562,7 @@ def watchlist_detail(request, watchlist_name, demo=False):
     })
 
 
-@staff_member_required
+@superuser_required
 def watchlist_delete(request, watchlist_name):
     """Löscht eine komplette Watchlist inkl. aller Einträge (Cascade). Unwiderruflich."""
     if request.method != "POST":
@@ -1623,7 +1623,7 @@ def watchlists_all(request, demo=False):
     })
 
 
-@staff_member_required
+@superuser_required
 def watchlist_reset_prices(request, watchlist_name):
     """
     Setzt für ALLE Einträge einer Watchlist den Einstiegspreis (price_at_add)
@@ -1716,7 +1716,7 @@ def news_feed(request, demo=False):
     })
 
 
-@staff_member_required
+@superuser_required
 def alarme(request):
     if request.method == "POST":
         if "create_alarm" in request.POST:
@@ -1817,7 +1817,7 @@ def notify_price_alarms(request):
     duplizieren zu müssen). Auth wie die anderen fintech-Export-Endpoints:
     X-Api-Key oder Staff-Login.
     """
-    if not (_is_api_key_valid(request) or (request.user.is_active and request.user.is_staff)):
+    if not (_is_api_key_valid(request) or (request.user.is_active and request.user.is_superuser)):
         return JsonResponse({"error": "Unauthorized"}, status=401)
     if request.method != "POST":
         from django.http import HttpResponseNotAllowed
@@ -1839,7 +1839,7 @@ def notify_price_alarms(request):
     })
 
 
-@staff_member_required
+@superuser_required
 def manual_fund_holdings_edit(request, isin=None):
     """
     Formularseite zum halb-manuellen Pflegen von ManualFondHolding-Einträgen

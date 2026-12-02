@@ -54,12 +54,12 @@ def _is_authorized(request) -> bool:
     api_key = getattr(settings, "FINTECH_API_KEY", None)
     if api_key and request.headers.get("X-Api-Key", "") == api_key:
         return True
-    return request.user.is_active and request.user.is_staff
+    return request.user.is_active and request.user.is_superuser
 
 
 def _resolve_user(request) -> User:
     """Return the acting user: session user if available, else first superuser."""
-    if request.user.is_authenticated and request.user.is_staff:
+    if request.user.is_authenticated and request.user.is_superuser:
         return request.user
     return User.objects.filter(is_superuser=True).order_by('id').first()
 

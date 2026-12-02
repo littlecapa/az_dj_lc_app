@@ -33,7 +33,7 @@ _ISIN = {"type": "string", "description": "ISIN, e.g. US21873S1087", "pattern": 
 
 class _McpReader:
     """Interner Principal für den Aufruf der lesenden Views — verlässt dieses Modul nie."""
-    is_active = is_staff = is_authenticated = True
+    is_active = is_staff = is_superuser = is_authenticated = True
     username = "mcp-readonly"
 
 

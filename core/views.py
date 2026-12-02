@@ -3,7 +3,7 @@ import json
 import logging
 
 from django.conf import settings
-from django.contrib.auth.decorators import login_required
+from core.access import superuser_required
 from django.contrib.auth.models import User
 from django.http import JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
@@ -34,7 +34,7 @@ MCP_PROVIDER_DEFAULTS = {
 
 
 @never_cache
-@login_required
+@superuser_required
 def jira_page(request):
     """Seite zum Anlegen neuer Jira-Tickets und Ergänzen bestehender per Kommentar."""
     if request.method == "POST":
@@ -162,7 +162,7 @@ def jira_page(request):
 # MCP (Model Context Protocol) — Broker-Anbindungen per OAuth, aktuell Scalable Capital.
 # Weitere Provider: Eintrag in MCP_PROVIDER_DEFAULTS + eigene Seite/URLs analog "scalable".
 
-@login_required
+@superuser_required
 def mcp_index(request):
     """Übersicht aller MCP-Provider und ob der eingeloggte User jeweils verbunden ist."""
     connected_providers = set(
@@ -189,7 +189,7 @@ def _get_or_create_connection(request, provider):
 
 
 @never_cache
-@login_required
+@superuser_required
 def mcp_scalable_page(request):
     """
     Seite für die Scalable-Capital-MCP-Verbindung. Drei Zustände, alle aus der DB
@@ -220,7 +220,7 @@ def mcp_scalable_page(request):
     return render(request, "core/mcp_scalable.html", context)
 
 
-@login_required
+@superuser_required
 @require_POST
 def mcp_scalable_connect(request):
     """
@@ -336,7 +336,7 @@ def mcp_scalable_api_import_token(request):
     return JsonResponse({"ok": True, "provider": connection.provider, "is_connected": connection.is_connected})
 
 
-@login_required
+@superuser_required
 def mcp_scalable_login(request):
     """Startet den OAuth-Authorization-Code-Flow (mit PKCE) gegen den Scalable-MCP-Server."""
     connection = _get_or_create_connection(request, McpConnection.Provider.SCALABLE)
@@ -355,7 +355,7 @@ def mcp_scalable_login(request):
     return redirect(auth_url)
 
 
-@login_required
+@superuser_required
 def mcp_callback(request):
     """Gemeinsamer OAuth-Redirect-Endpoint für alle MCP-Provider (Provider steckt im Session-State)."""
     flow_state = request.session.pop("mcp_oauth_flow", None)
@@ -389,7 +389,7 @@ def mcp_callback(request):
     return redirect(return_url)
 
 
-@login_required
+@superuser_required
 @require_POST
 def mcp_scalable_logout(request):
     """Trennt die Verbindung (löscht Tokens + Verifizierungsstatus in der DB)."""
@@ -399,7 +399,7 @@ def mcp_scalable_logout(request):
     return redirect("core:mcp_scalable")
 
 
-@login_required
+@superuser_required
 @require_POST
 def mcp_scalable_command(request):
     """Führt ein Kommando gegen den Scalable-MCP-Server aus. Aktuell nur 'get_quote'."""

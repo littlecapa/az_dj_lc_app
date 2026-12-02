@@ -1,12 +1,12 @@
 from django.shortcuts import render, redirect
-from django.contrib.auth.decorators import login_required
+from core.access import superuser_required
 from django.contrib import messages
 
 from .forms import TelegramMessageForm
 from .libs.telegram_api import send_telegram_message
 
 
-@login_required
+@superuser_required
 def send_message_view(request):
     """Seite zum manuellen Versenden einer Telegram-Nachricht. Login erforderlich."""
     if request.method == 'POST':

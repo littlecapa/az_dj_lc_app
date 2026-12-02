@@ -1,11 +1,12 @@
 """Bereiche der Website für die Übersicht /menue. Neue Bereiche hier eintragen.
 
-access: public (alle), login (eingeloggt), staff (Admin-Login), superuser.
+access: public (alle), staff (Admin-Login), turnier (Rechte auf die Turnieranmeldung), superuser.
+Private Bereiche sind superuser: Staff-Konten wie die Turnierleitung sehen nur, was ihnen per Gruppe erlaubt ist.
 """
 
 ACCESS_CHECKS = {
     'public': lambda user: True,
-    'login': lambda user: user.is_authenticated,
+    'turnier': lambda user: user.has_perm('turnieranmeldung.view_turnier'),
     'staff': lambda user: user.is_staff,
     'superuser': lambda user: user.is_superuser,
 }
@@ -31,17 +32,17 @@ SECTIONS = [
         ('homepage:historical-chess-mags', '📚', 'Historical Chess Mags', 'Historische Schachzeitschriften.', 'public'),
         ('homepage:scbb', '📡', 'SCBB-Monitor', 'Überwachung der SCBB-Seite.', 'public'),
         ('admin:turnieranmeldung_turnier_changelist', '📝', 'Turnieranmeldung',
-         'Voranmeldungen zu Blitz- und Schnellschachturnieren des SCBB, Protokoll, Swiss-Chess-Export.', 'staff'),
+         'Voranmeldungen zu Blitz- und Schnellschachturnieren des SCBB, Protokoll, Swiss-Chess-Export.', 'turnier'),
     ]),
     ('🙋 Persönlich', [
-        ('bp_list', '❤️', 'Blutdruck', 'Messwerte mit CSV-Export.', 'login'),
-        ('telegram_app:send_message', '✉️', 'Telegram', 'Nachricht per Telegram senden.', 'login'),
+        ('bp_list', '❤️', 'Blutdruck', 'Messwerte mit CSV-Export.', 'superuser'),
+        ('telegram_app:send_message', '✉️', 'Telegram', 'Nachricht per Telegram senden.', 'superuser'),
     ]),
     ('⚙️ System', [
-        ('tasks:list', '⏱', 'Tasks', 'Alle automatischen Läufe und ihr letzter Status.', 'staff'),
-        ('core:mcp_index', '🔌', 'MCP-Verbindungen', 'Externe MCP-Provider verbinden.', 'login'),
-        ('core:jira', '🧩', 'Jira', 'Jira-Tickets.', 'login'),
-        ('homepage:api-overview', '🧭', 'API-Übersicht', 'Alle API-Endpunkte.', 'login'),
+        ('tasks:list', '⏱', 'Tasks', 'Alle automatischen Läufe und ihr letzter Status.', 'superuser'),
+        ('core:mcp_index', '🔌', 'MCP-Verbindungen', 'Externe MCP-Provider verbinden.', 'superuser'),
+        ('core:jira', '🧩', 'Jira', 'Jira-Tickets.', 'superuser'),
+        ('homepage:api-overview', '🧭', 'API-Übersicht', 'Alle API-Endpunkte.', 'superuser'),
         ('homepage:monitoring', '🩺', 'Monitoring', 'Systemzustand.', 'superuser'),
         ('homepage:dashboard', '📊', 'Zugriffsstatistik', 'Aufrufe der letzten 30 Tage.', 'superuser'),
         ('admin:index', '🛠', 'Admin', 'Django-Admin für alle Daten.', 'staff'),

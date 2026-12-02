@@ -1,7 +1,7 @@
 import csv
 import logging
 
-from django.contrib.auth.decorators import login_required
+from core.access import is_owner, superuser_required
 from django.shortcuts import render, redirect
 from django.http import HttpResponse
 from django.contrib import messages
@@ -16,15 +16,15 @@ logger = logging.getLogger(__name__)
 
 
 class ReadPublicWriteAuthenticated(permissions.BasePermission):
-    """GET/HEAD/OPTIONS für alle; POST/PATCH/DELETE nur eingeloggt."""
+    """GET/HEAD/OPTIONS für alle; POST/PATCH/DELETE nur der Superuser."""
     def has_permission(self, request, view):
         if request.method in permissions.SAFE_METHODS:
             return True
-        return bool(request.user and request.user.is_authenticated)
+        return is_owner(request.user)
 
 
 class RezeptViewSet(viewsets.ModelViewSet):
-    """CRUD + CSV-Export. Lesen öffentlich, Schreiben nur eingeloggt."""
+    """CRUD + CSV-Export. Lesen öffentlich, Schreiben nur Superuser."""
 
     serializer_class   = RezeptSerializer
     permission_classes = [ReadPublicWriteAuthenticated]
@@ -58,7 +58,7 @@ def index(request):
     return render(request, 'recipes/app.html')
 
 
-@login_required
+@superuser_required
 def import_view(request):
     """Upload Excel/CSV → Vorschau → Import."""
     result = None

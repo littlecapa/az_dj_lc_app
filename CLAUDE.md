@@ -101,9 +101,9 @@
   Jede Änderung (Spieler, Admin, Fehlversuch, Löschen) als `Protokoll` (vorher/nachher als JSON, nicht änderbar).
   CORS: Vereinsdomains in `SCBB_ANMELDUNG_ORIGINS` (settings) gelten **nur** für `/turnieranmeldung/api/`
   (`turnieranmeldung/cors.py`, Signal von django-cors-headers); `azureproject/production.py` setzt `MIDDLEWARE`
-  neu und muss `CorsMiddleware` selbst enthalten (Test prüft das). Admin (Django-Admin, Staff mit Rechten auf die App)
+  neu und muss `CorsMiddleware` selbst enthalten (Test prüft das). Admin (Django-Admin, Superuser oder Gruppe „Turnierleitung“)
   darf alles; Geburtsdatum neu setzen über das Feld im Anmeldungs-Formular. Swiss-Chess-Export
-  `/turnieranmeldung/turnier/<id>/export/` (nur Staff) — Swiss-Chess-Teilnehmerformat LST laut Handbuch
+  `/turnieranmeldung/turnier/<id>/export/` (Recht `view_turnier`) — Swiss-Chess-Teilnehmerformat LST laut Handbuch
   (21 Felder in `"…"`, `;`, keine Kopfzeile, cp850; Wertungszahl als nationale Wertungszahl, Geburtsdatum leer).
   Teilnehmer-JSON von Swiss-Chess ist nicht dokumentiert (nur Paarungen) — erst mit Beispieldatei umsetzen.
   Alle Spielerfelder sind Pflicht (API und Admin-Formular; im Modell optional wegen Altdaten).
@@ -111,5 +111,11 @@
   public/login/staff/superuser — gezeigt wird nur, was der Benutzer öffnen darf). Neue Bereiche dort eintragen.
   Kachel-Stil gemeinsam in `homepage/_tiles_style.html` (Fintech, Leisure, Menü). `/leisure/` ist die
   Leisure-Kachelseite: öffentlich nur die Abstimmung, der Rest nur für Staff.
-- Fintech-Zugriff: alle Seiten/APIs unter `/fintech/` nur mit Admin-Login (`is_staff`) oder `X-Api-Key`;
+- Zugriff: private Bereiche (Fintech, Tasks, Leisure-Verwaltung, MCP, Jira, Telegram, Blutdruck, API-Übersicht,
+  Rezepte schreiben) nur für den **Superuser** (`core/access.py`: `superuser_required`, `SuperuserRequiredMixin`,
+  `is_owner`) — `is_staff` allein reicht nie. Staff-Konten bekommen Rechte nur über Gruppen im Django-Admin,
+  z. B. Gruppe „Turnierleitung“ (alle Rechte auf die Turnieranmeldung, Migration `turnieranmeldung/0003`, Konto
+  `Basilius` ohne nutzbares Passwort angelegt; Passwort/E-Mail setzt der Inhaber im Admin). Swiss-Chess-Export und
+  Menükachel prüfen `turnieranmeldung.view_turnier`. `TurnierleitungTests` prüft, dass das Konto nichts Privates sieht.
+- Fintech-Zugriff: alle Seiten/APIs unter `/fintech/` nur mit Superuser-Login oder `X-Api-Key`;
   einzige Ausnahme ist der Demo-Bereich `/demo/fintech/`. `fintech/tests.py` prüft das für jede URL automatisch.

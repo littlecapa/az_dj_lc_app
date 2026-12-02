@@ -21,14 +21,21 @@ class MenuTests(TestCase):
         self.assertNotContains(response, 'href="/tasks/"')
         self.assertContains(response, 'Anmelden')
 
-    def test_staff_sees_everything_but_superuser_pages(self):
+    def test_staff_without_rights_sees_only_public_tiles_and_admin(self):
         user = User.objects.create_user('staff', password='x', is_staff=True)
         self.client.force_login(user)
         response = self.client.get('/menue/')
-        self.assertContains(response, 'href="/fintech/"')
-        self.assertContains(response, 'href="/tasks/"')
-        self.assertNotContains(response, 'href="/monitoring/"')
+        self.assertContains(response, 'href="/fintech/"')  # Kachel öffentlich, die Seite selbst nicht
+        self.assertContains(response, 'href="/admin/"')
+        for privat in ('/tasks/', '/monitoring/', '/mcp/', '/jira/', '/admin/turnieranmeldung/turnier/'):
+            self.assertNotContains(response, f'href="{privat}"')
         self.assertNotContains(response, 'Anmelden')
+
+    def test_superuser_sees_everything(self):
+        self.client.force_login(User.objects.create_superuser('admin', password='x'))
+        response = self.client.get('/menue/')
+        for url in ('/tasks/', '/monitoring/', '/mcp/', '/admin/turnieranmeldung/turnier/'):
+            self.assertContains(response, f'href="{url}"')
 
 
     def test_nav_menu_link_only_for_logged_in_users(self):

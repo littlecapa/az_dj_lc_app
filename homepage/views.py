@@ -1,5 +1,5 @@
 from django.shortcuts import render, redirect
-from django.contrib.auth.decorators import login_required
+from core.access import superuser_required
 from django.contrib import messages
 from .forms import ContactForm
 from .chess_captcha import fen_to_board_rows, get_random_position, is_captcha_answer_correct, CAPTCHA_QUESTION
@@ -104,7 +104,7 @@ def historical_chess_mags(request):
 
 
 @never_cache
-@login_required
+@superuser_required
 def check_historical_chess_mags(request):
     """
     Prüft alle aktiven HistChessMagazine-Links (ruft die Seite auf). Bei HTTP
@@ -411,7 +411,7 @@ def dashboard_view(request):
     }
     return render(request, 'homepage/dashboard.html', context)
 
-@login_required
+@superuser_required
 def api_overview(request):
     """API-Übersicht — alle Endpoints mit Beschreibung. Login erforderlich."""
     endpoints = [

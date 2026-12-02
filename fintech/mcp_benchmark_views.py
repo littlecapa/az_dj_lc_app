@@ -14,7 +14,7 @@ import time
 from decimal import InvalidOperation
 
 from asgiref.sync import async_to_sync
-from django.contrib.auth.decorators import login_required
+from core.access import superuser_required
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
@@ -44,13 +44,13 @@ def _is_connected(request) -> bool:
 
 
 @never_cache
-@login_required
+@superuser_required
 def mcp_scalable_benchmark_page(request):
     """GET: zeigt Start-Button (nur aktiv wenn verbunden) + ggf. Ergebnisse aus vorherigem Lauf."""
     return render(request, "core/mcp_scalable_benchmark.html", {"connected": _is_connected(request)})
 
 
-@login_required
+@superuser_required
 @require_POST
 def mcp_scalable_benchmark_run(request):
     """POST: führt den Benchmark aus und rendert die Ergebnistabelle direkt (kein Redirect —

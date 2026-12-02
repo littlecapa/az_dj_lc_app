@@ -7,7 +7,7 @@ Returns:
     404  {"error": "Not Found", "detail": "Price could not be retrieved for ISIN ..."}
     500  {"error": "Internal Server Error", "detail": "..."}
 
-Authentication: X-Api-Key header (FINTECH_API_KEY) oder Admin-Login (is_staff).
+Authentication: X-Api-Key header (FINTECH_API_KEY) oder Admin-Login (is_superuser).
 """
 
 import logging
@@ -36,7 +36,7 @@ def _is_authorized(request) -> bool:
     api_key = getattr(settings, "FINTECH_API_KEY", None)
     if api_key and request.headers.get("X-Api-Key", "") == api_key:
         return True
-    return request.user.is_active and request.user.is_staff
+    return request.user.is_active and request.user.is_superuser
 
 
 class SecurityPriceView(View):
