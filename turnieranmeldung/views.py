@@ -60,17 +60,18 @@ def _text(daten, feld, max_len, pflicht=True, bezeichnung=None):
 def _wertungszahl(daten):
     wert = str(daten.get('wertungszahl') or '').strip()
     if not wert:
-        return None
+        raise ApiFehler('Bitte die Wertungszahl angeben (ohne DWZ/Elo: 1400).', feld='wertungszahl')
     if not wert.isdigit() or not 100 <= int(wert) <= 3000:
-        raise ApiFehler('Die Wertungszahl muss zwischen 100 und 3000 liegen (oder leer bleiben).', feld='wertungszahl')
+        raise ApiFehler('Die Wertungszahl muss zwischen 100 und 3000 liegen.', feld='wertungszahl')
     return int(wert)
 
 
 def _spielerdaten(daten):
+    """Alle Felder sind Pflicht (Vorgabe Spielleiter)."""
     return {
         'vorname': _text(daten, 'vorname', 60, bezeichnung='Vorname'),
         'name': _text(daten, 'name', 60, bezeichnung='Name'),
-        'verein': _text(daten, 'verein', 100, pflicht=False, bezeichnung='Verein'),
+        'verein': _text(daten, 'verein', 100, bezeichnung='Verein'),
         'wertungszahl': _wertungszahl(daten),
     }
 

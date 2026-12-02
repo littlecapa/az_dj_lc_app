@@ -102,7 +102,9 @@ class AnmeldenTests(Basis):
         self.assertEqual(self.anmelden(geburtsdatum='1.13.2010').json()['feld'], 'geburtsdatum')
         self.assertEqual(self.anmelden(wertungszahl='abc').json()['feld'], 'wertungszahl')
         self.assertEqual(self.anmelden(einverstanden=False).json()['feld'], 'einverstanden')
-        self.assertEqual(self.anmelden(wertungszahl='').status_code, 201)
+        self.assertEqual(self.anmelden(wertungszahl='').json()['feld'], 'wertungszahl')
+        self.assertEqual(self.anmelden(verein=' ').json()['feld'], 'verein')
+        self.assertFalse(Anmeldung.objects.exists())
         self.assertFalse(Protokoll.objects.exclude(aktion='angemeldet').exists())
 
     def test_doppelt(self):
@@ -206,7 +208,7 @@ class CorsTests(Basis):
     def test_post_ohne_csrf(self):
         client = self.client_class(enforce_csrf_checks=True)
         r = client.post(f'/turnieranmeldung/api/turniere/{self.turnier.id}/anmelden/', json.dumps({
-            'vorname': 'A', 'name': 'B', 'geburtsdatum': '01022010', 'einverstanden': True}),
+            'vorname': 'A', 'name': 'B', 'verein': 'C', 'wertungszahl': 1400, 'geburtsdatum': '01022010', 'einverstanden': True}),
             content_type='application/json', HTTP_ORIGIN=VEREIN)
         self.assertEqual(r.status_code, 201)
 
@@ -215,7 +217,8 @@ class AdminUndExportTests(Basis):
     def setUp(self):
         super().setUp()
         self.anmelden()
-        self.anmelden(vorname='Jörg', name='Älter', verein='', wertungszahl='', geburtsdatum='03031960')
+        self.anmelden(vorname='Jörg', name='Älter', verein='SV "Turm" Beuel', wertungszahl='1400',
+                      geburtsdatum='03031960')
         self.admin = User.objects.create_superuser('spielleiter', password='pw')
 
     def test_export_nur_staff(self):
@@ -224,10 +227,12 @@ class AdminUndExportTests(Basis):
         self.client.force_login(self.admin)
         r = self.client.get(url)
         self.assertEqual(r.status_code, 200)
-        text = r.content.decode('cp1252')
-        self.assertEqual(text.splitlines()[0], 'Name;Nachname;Vorname;Verein;Wertungszahl')
-        self.assertIn('Älter,Jörg;Älter;Jörg;;', text)
-        self.assertIn('Muster,Anna;Muster;Anna;SC Bonn Beuel;1500', text)
+        self.assertIn('.lst"', r['Content-Disposition'])
+        text = r.content.decode('cp850')
+        leer = ';""' * 16
+        self.assertEqual(text, '"Muster,Anna";"SC Bonn Beuel";"";"";"1500"' + leer + '\r\n'
+                               '"Älter,Jörg";"SV \'Turm\' Beuel";"";"";"1400"' + leer + '\r\n')
+        self.assertEqual(text.splitlines()[0].count(';'), 20)
         self.assertNotIn('1960', text)
 
     def test_admin_aenderung_wird_protokolliert(self):

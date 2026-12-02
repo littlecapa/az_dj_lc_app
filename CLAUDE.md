@@ -103,8 +103,10 @@
   (`turnieranmeldung/cors.py`, Signal von django-cors-headers); `azureproject/production.py` setzt `MIDDLEWARE`
   neu und muss `CorsMiddleware` selbst enthalten (Test prüft das). Admin (Django-Admin, Staff mit Rechten auf die App)
   darf alles; Geburtsdatum neu setzen über das Feld im Anmeldungs-Formular. Swiss-Chess-Export
-  `/turnieranmeldung/turnier/<id>/export/` (nur Staff) — Format **vorläufig** (CSV `;`, cp1252), anpassen in
-  `turnieranmeldung/export.py`, sobald die Beispieldatei des Spielleiters da ist.
+  `/turnieranmeldung/turnier/<id>/export/` (nur Staff) — Swiss-Chess-Teilnehmerformat LST laut Handbuch
+  (21 Felder in `"…"`, `;`, keine Kopfzeile, cp850; Wertungszahl als nationale Wertungszahl, Geburtsdatum leer).
+  Teilnehmer-JSON von Swiss-Chess ist nicht dokumentiert (nur Paarungen) — erst mit Beispieldatei umsetzen.
+  Alle Spielerfelder sind Pflicht (API und Admin-Formular; im Modell optional wegen Altdaten).
 - Übersicht: `/menue/` listet alle Bereiche als Kacheln (`homepage/menu.py`, `SECTIONS` mit Zugriffsstufe
   public/login/staff/superuser — gezeigt wird nur, was der Benutzer öffnen darf). Neue Bereiche dort eintragen.
   Kachel-Stil gemeinsam in `homepage/_tiles_style.html` (Fintech, Leisure, Menü). `/leisure/` ist die

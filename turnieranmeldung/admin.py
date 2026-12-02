@@ -17,6 +17,14 @@ class AnmeldungForm(forms.ModelForm):
         model = Anmeldung
         fields = ('turnier', 'vorname', 'name', 'verein', 'wertungszahl', 'status')
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for f in ('verein', 'wertungszahl'):  # Pflicht wie im Widget; im Modell optional wegen Altdaten
+            self.fields[f].required = True
+        if not self.instance.pk:
+            self.fields['verein'].initial = 'SC Bonn Beuel'
+            self.fields['wertungszahl'].initial = 1400
+
     def clean_geburtsdatum_neu(self):
         wert = self.cleaned_data.get('geburtsdatum_neu', '').strip()
         if not wert:
