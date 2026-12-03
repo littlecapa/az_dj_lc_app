@@ -10,11 +10,22 @@ python manage.py update_prices --isin DE0007164600
 python manage.py update_prices --isin DE0007164600 --force
 python manage.py update_prices --asset-class STOCK
 python manage.py update_prices --asset-class ETF --asset-class ETC
+python manage.py update_prices --percent 10            # Round Robin: 10 % der Assets, älteste zuerst
+
+--percent (auch über POST /fintech/trigger/api/update_price/?percent=10, siehe fintech/triggers.py):
+ignoriert die 1h-Altersgrenze und nimmt den Anteil der Assets, deren letzter Abrufversuch
+(Asset.price_attempted_at) am längsten zurückliegt — nie versuchte zuerst. Jeder Versuch setzt
+price_attempted_at, auch ein fehlgeschlagener: so kommt nach 100/x Läufen jedes Asset einmal dran,
+und ein dauerhaft kaputtes Asset blockiert nicht die anderen. Fehlgeschlagene rücken in der nächsten
+Runde wieder nach. Läufe mit --percent haben ein Zeitbudget (--time-budget), damit ein HTTP-Aufruf
+nicht in den Gunicorn-/Azure-Timeout läuft.
 """
 
 import asyncio
 import logging
-from datetime import timedelta
+import math
+import time
+from datetime import datetime, timedelta, timezone as dt_timezone
 from typing import Optional
 from decimal import Decimal
 
@@ -33,6 +44,10 @@ logger = logging.getLogger(__name__)
 
 PRICE_MAX_AGE = timedelta(hours=1)
 CONCURRENCY = 10
+# Zeitbudget für --percent-Läufe (Sekunden). Gunicorn bricht nach 180 s ab, Azure nach 230 s;
+# danach folgt noch der Portfolio-Snapshot. Assets, die bis dahin nicht fertig sind, gelten als
+# "timeout" (der Versuch ist gezählt, sie kommen in der nächsten Runde wieder dran).
+DEFAULT_TIME_BUDGET = 120
 
 # Ein Kurs, der den Plausibilitäts-Check (MAX_CHANGE_PERC) verfehlt, wird erst
 # gespeichert, wenn derselbe (± Toleranz) Wert über diese Dauer hinweg
@@ -82,6 +97,20 @@ class Command(TrackedCommandMixin, BaseCommand):
             ),
         )
         parser.add_argument(
+            "--percent",
+            type=float,
+            help=(
+                "Round Robin: nur diesen Anteil (in %%, >0 bis 100) der Assets aktualisieren, "
+                "deren letzter Abrufversuch am längsten zurückliegt. Ignoriert die 1h-Altersgrenze."
+            ),
+        )
+        parser.add_argument(
+            "--time-budget",
+            type=float,
+            default=None,
+            help=f"Nur mit --percent: Zeitbudget in Sekunden (Default {DEFAULT_TIME_BUDGET}).",
+        )
+        parser.add_argument(
             "--asset-class",
             type=str,
             action="append",
@@ -120,14 +149,24 @@ class Command(TrackedCommandMixin, BaseCommand):
         isin_filter = options.get("isin")
         asset_classes = options.get("asset_classes")
         force = options.get("force", False)
+        percent = options.get("percent")
+        time_budget = options.get("time_budget")
+
+        # Ergebnis für Aufrufer, die das Command-Objekt selbst ausführen (fintech/triggers.py)
+        self.results = {"selected": 0, "updated": [], "skipped": [], "failed": [], "timeout": []}
 
         if force and not isin_filter:
             raise CommandError("--force ist nur zusammen mit --isin erlaubt.")
+        if percent is not None and not (0 < percent <= 100):
+            raise CommandError("--percent muss größer als 0 und höchstens 100 sein.")
+        if percent is not None and time_budget is None:
+            time_budget = DEFAULT_TIME_BUDGET
 
         now = timezone.now()
         cutoff = now - PRICE_MAX_AGE
 
-        assets_to_update = await self._get_assets_to_update(isin_filter, asset_classes, cutoff)
+        assets_to_update = await self._get_assets_to_update(isin_filter, asset_classes, cutoff, percent)
+        self.results["selected"] = len(assets_to_update)
 
         if asset_classes:
             self.stdout.write(f"Filter: Asset-Klassen = {', '.join(asset_classes)}")
@@ -146,33 +185,49 @@ class Command(TrackedCommandMixin, BaseCommand):
 
         semaphore = asyncio.Semaphore(CONCURRENCY)
         tasks = [
-            self._process_asset(asset, now, semaphore, force=force)
+            asyncio.create_task(self._process_asset(asset, now, semaphore, force=force))
             for asset in assets_to_update
         ]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
+        started = time.monotonic()
+        _, pending = await asyncio.wait(tasks, timeout=time_budget)
+        for task in pending:
+            # Laufende Abrufe werden verworfen (der Thread läuft im Hintergrund zu Ende, gespeichert
+            # wird nichts); price_attempted_at ist schon gesetzt → nächste Runde kommt es wieder dran.
+            task.cancel()
 
-        ok = errors = skipped = 0
+        ok = errors = skipped = timeouts = 0
         failures = []
 
-        for asset, result in zip(assets_to_update, results):
-            if isinstance(result, Exception):
+        for asset, task in zip(assets_to_update, tasks):
+            if task in pending:
+                self.stdout.write(self.style.ERROR(f"TIMEOUT {asset.isin} — Zeitbudget {time_budget} s erschöpft"))
+                self.results["timeout"].append({"isin": asset.isin, "name": asset.name})
+                timeouts += 1
+                continue
+            if task.exception() is not None:
+                result = task.exception()
                 self.stdout.write(self.style.ERROR(f"ERR {asset.isin} — {result}"))
+                self.results["failed"].append({"isin": asset.isin, "name": asset.name, "error": str(result)})
                 errors += 1
                 continue
 
-            status, message, failure_detail = result
+            status, message, failure_detail = task.result()
 
             if status == "ok":
                 self.stdout.write(self.style.SUCCESS(message))
+                self.results["updated"].append({"isin": asset.isin, "name": asset.name, "message": message})
                 ok += 1
             elif status == "skip":
                 self.stdout.write(self.style.WARNING(message))
+                self.results["skipped"].append({"isin": asset.isin, "name": asset.name, "message": message})
                 skipped += 1
             else:
                 self.stdout.write(self.style.ERROR(message))
+                self.results["failed"].append({"isin": asset.isin, "name": asset.name, "error": message})
                 errors += 1
                 if failure_detail:
                     failures.append(failure_detail)
+        self.results["duration_s"] = round(time.monotonic() - started, 1)
 
         if failures:
             await asyncio.to_thread(report_price_fetch_failures, failures)
@@ -180,10 +235,12 @@ class Command(TrackedCommandMixin, BaseCommand):
 
         self.stdout.write(
             f"\nFertig: {ok} aktualisiert, {skipped} übersprungen, {errors} Fehler."
+            + (f", {timeouts} Timeout" if timeouts else "")
         )
 
     async def _process_asset(self, asset: Asset, timestamp, semaphore: asyncio.Semaphore, force: bool = False):
         async with semaphore:
+            await self._mark_attempted(asset, timestamp)
             try:
                 price = await asyncio.to_thread(
                     self._fetch_price,
@@ -254,7 +311,12 @@ class Command(TrackedCommandMixin, BaseCommand):
         return pm.isin2price(isin, asset_class, yahoo_symbol=yahoo_symbol)
 
     @sync_to_async
-    def _get_assets_to_update(self, isin_filter, asset_classes, cutoff):
+    def _mark_attempted(self, asset: Asset, timestamp) -> None:
+        # update() statt save(): überschreibt keine anderen Felder des Assets
+        Asset.objects.filter(pk=asset.pk).update(price_attempted_at=timestamp)
+
+    @sync_to_async
+    def _get_assets_to_update(self, isin_filter, asset_classes, cutoff, percent=None):
         # Kurse holen für: alle Holdings (auch quantity=0 — Dummy-Einträge für
         # Aktien, die nur über einen Fonds gehalten werden, brauchen trotzdem
         # einen aktuellen Kurs für den Look-Through) ODER Assets in einer
@@ -267,11 +329,22 @@ class Command(TrackedCommandMixin, BaseCommand):
         if asset_classes:
             qs = qs.filter(asset_class__in=asset_classes)
 
-        return [
-            asset for asset in qs
-            if self._needs_update(asset, cutoff)
-            and AssetClass.is_valid(asset.asset_class)
-        ]
+        if percent is None:
+            return [
+                asset for asset in qs
+                if self._needs_update(asset, cutoff)
+                and AssetClass.is_valid(asset.asset_class)
+            ]
+
+        # Round Robin: nie versuchte zuerst, dann ältester Versuch; bei Gleichstand ältester Kurs
+        candidates = [asset for asset in qs if AssetClass.is_valid(asset.asset_class)]
+        oldest = datetime(1970, 1, 1, tzinfo=dt_timezone.utc)
+        candidates.sort(key=lambda a: (
+            a.price_attempted_at or oldest,
+            a.current_price_timestamp or oldest,
+            a.isin,
+        ))
+        return candidates[:math.ceil(len(candidates) * percent / 100)]
 
     def _needs_update(self, asset: Asset, cutoff) -> bool:
         if asset.current_price is None:

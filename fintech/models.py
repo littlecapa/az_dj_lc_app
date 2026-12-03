@@ -137,6 +137,15 @@ class Asset(models.Model):
             "Fehlschlag)."
         ),
     )
+    price_attempted_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "Zeitpunkt des letzten Kurs-Abrufversuchs (Erfolg oder Fehler). "
+            "Reihenfolge für den Round-Robin-Teillauf (update_prices --percent, "
+            "POST /fintech/trigger/api/update_price/): älteste zuerst."
+        ),
+    )
 
     suspicious_price = models.DecimalField(
         max_digits=12,

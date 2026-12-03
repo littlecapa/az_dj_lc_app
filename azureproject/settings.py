@@ -135,6 +135,11 @@ MCP_TARGET_USERNAME = os.getenv('MCP_TARGET_USERNAME')
 MCP_READONLY_API_KEY = os.getenv('MCP_READONLY_API_KEY')
 MCP_WRITE_API_KEY = os.getenv('MCP_WRITE_API_KEY')  # nur für Schreib-MCP-Endpunkte (z. B. /leisure/mcp/write)
 
+# Bearer-Token für maschinelle Trigger unter /fintech/trigger/api/<name>/ (fintech/triggers.py), z. B. von einem
+# externen Scheduler. Öffnet NUR diese Trigger (kein Lesen von Portfolio-Daten), FINTECH_API_KEY und Session gelten
+# dort nicht. Nur als Azure-App-Setting/Umgebungsvariable, nie ins Repo. Leer → Endpunkt lehnt alles ab.
+TRIGGER_API_KEY = os.getenv('TRIGGER_API_KEY')
+
 
 ALLOWED_HOSTS = ['192.168.178.139', 'localhost', '127.0.0.1', 'macmini', '*']
 

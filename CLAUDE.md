@@ -14,7 +14,14 @@
 ## Django-Struktur
 - Hauptapp: `fintech/`
 - Portfolio-Export-View: `GET /fintech/export` — Auth via API-Key (`X-Api-Key`) oder Staff-Login
-- Kurs-Update: `python manage.py update_prices [--asset-class CLASS] [--isin ISIN] [--dry-run]`
+- Kurs-Update: `python manage.py update_prices [--asset-class CLASS] [--isin ISIN] [--dry-run] [--percent X]`
+  `--percent X` = Round-Robin-Teillauf: X % der Assets, deren letzter Abrufversuch (`Asset.price_attempted_at`,
+  auch bei Fehlschlag gesetzt) am längsten her ist; ignoriert die 1h-Altersgrenze, Zeitbudget 120 s (`--time-budget`),
+  danach gelten offene Assets als Timeout. Zählt als regulärer Lauf (TaskRun, Portfolio-Snapshot).
+- Maschinelle Trigger: `POST /fintech/trigger/api/<name>/` (`fintech/triggers.py`, Registry `TRIGGERS`), Auth nur
+  `Authorization: Bearer <TRIGGER_API_KEY>` (Azure-App-Setting, nie ins Repo) — `FINTECH_API_KEY` und Session gelten
+  dort nicht, der Trigger-Key öffnet nichts anderes. Antwort JSON (`updated`/`skipped`/`failed`/`timeout`).
+  Aktuell nur `update_price?percent=10` (Default 10). Neue Trigger nur als kurze Teilläufe (< Gunicorn-Timeout 180 s).
 - Portfolio-Historie: `update_prices` speichert nach jedem regulären Lauf (nicht bei `--dry-run`) die Summary von
   `/fintech/winner/` (Investiert, Aktuell, Gesamt %) als `PortfolioSnapshot` (ein Eintrag je Tag, spätere Läufe
   überschreiben). Berechnung gemeinsam in `fintech/services.py` (`winner_rows`/`winner_totals`/`save_portfolio_snapshot`).
@@ -118,4 +125,4 @@
   `Basilius` ohne nutzbares Passwort angelegt; Passwort/E-Mail setzt der Inhaber im Admin). Swiss-Chess-Export und
   Menükachel prüfen `turnieranmeldung.view_turnier`. `TurnierleitungTests` prüft, dass das Konto nichts Privates sieht.
 - Fintech-Zugriff: alle Seiten/APIs unter `/fintech/` nur mit Superuser-Login oder `X-Api-Key`;
-  einzige Ausnahme ist der Demo-Bereich `/demo/fintech/`. `fintech/tests.py` prüft das für jede URL automatisch.
+  Ausnahmen: der Demo-Bereich `/demo/fintech/` und `/fintech/trigger/api/` (nur `TRIGGER_API_KEY`). `fintech/tests.py` prüft das für jede URL automatisch.

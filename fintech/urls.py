@@ -3,6 +3,7 @@
 from django.urls import path, include
 from . import views
 from .apis.mcp_server import McpView
+from .triggers import trigger_api
 
 app_name = "fintech" # Namespace für URL-Namen in diesem App-Teil
 
@@ -19,6 +20,7 @@ urlpatterns = [
     path('backup/', views.backup_page, name="backup-page"),
     path('backup/download/', views.backup_download, name="backup-download"),
     path('trigger/refresh-week52/', views.trigger_refresh_week52, name="trigger-refresh-week52"),
+    path('trigger/api/<str:name>/', trigger_api, name="trigger-api"),
     path('api/', include('fintech.apis.urls')),
     path('mcp', McpView.as_view(), name="mcp"),
     path("export", views.portfolio_export, name="portfolio-export"),

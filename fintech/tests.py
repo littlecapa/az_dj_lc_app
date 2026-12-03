@@ -3,7 +3,7 @@ import re
 from decimal import Decimal
 
 from django.contrib.auth.models import User
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import URLPattern, URLResolver
 
 from fintech import urls as fintech_urls
@@ -437,3 +437,117 @@ class PortfolioSnapshotTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, 'history-data')
         self.assertContains(self.client.get('/fintech/'), '/fintech/history/')
+
+
+@override_settings(TRIGGER_API_KEY='trigger-key', FINTECH_API_KEY='test-key')
+class UpdatePriceTriggerTests(TransactionTestCase):
+    """POST /fintech/trigger/api/update_price/ — Token-Auth und Round-Robin-Kursupdate (fintech/triggers.py).
+
+    TransactionTestCase, weil update_prices Teile der DB-Arbeit in Threads erledigt."""
+
+    URL = '/fintech/trigger/api/update_price/'
+    AUTH = {'HTTP_AUTHORIZATION': 'Bearer trigger-key'}
+    ISINS = [f'DE00000000{i:02d}' for i in range(10)]
+
+    def setUp(self):
+        from fintech.models import Asset, Holdings
+        for isin in self.ISINS:
+            asset = Asset.objects.create(isin=isin, name=isin, asset_class='STOCK', current_price=Decimal('100'))
+            Holdings.objects.create(asset=asset, quantity=Decimal('1'), average_purchase_price=Decimal('100'))
+
+    def _patch_fetch(self, fetch):
+        from unittest import mock
+        patcher = mock.patch('fintech.management.commands.update_prices.Command._fetch_price',
+                             side_effect=fetch, autospec=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _ok(self, command, isin, asset_class, yahoo_symbol=None):
+        return Decimal('101')
+
+    def test_auth_only_with_trigger_key(self):
+        self._patch_fetch(self._ok)
+        self.assertEqual(self.client.post(self.URL).status_code, 401)
+        self.assertEqual(self.client.post(self.URL, HTTP_AUTHORIZATION='Bearer falsch').status_code, 401)
+        # FINTECH_API_KEY und Superuser-Session öffnen den Trigger nicht
+        self.assertEqual(self.client.post(self.URL, HTTP_X_API_KEY='test-key').status_code, 401)
+        self.assertEqual(self.client.post(self.URL, HTTP_AUTHORIZATION='Bearer test-key').status_code, 401)
+        self.client.force_login(User.objects.create_superuser('littlecapa', password='pw'))
+        self.assertEqual(self.client.post(self.URL).status_code, 401)
+        self.client.logout()
+        # Der Trigger-Key öffnet umgekehrt nichts anderes
+        r = self.client.get('/fintech/export', **self.AUTH)
+        self.assertIn(r.status_code, (302, 401, 403))
+        self.assertEqual(self.client.post(self.URL, **self.AUTH).status_code, 200)
+
+    @override_settings(TRIGGER_API_KEY=None)
+    def test_unset_key_blocks_everything(self):
+        self.assertEqual(self.client.post(self.URL, HTTP_AUTHORIZATION='Bearer None').status_code, 401)
+        self.assertEqual(self.client.post(self.URL, HTTP_AUTHORIZATION='Bearer ').status_code, 401)
+
+    def test_method_name_and_parameter_errors(self):
+        self.assertEqual(self.client.get(self.URL, **self.AUTH).status_code, 405)
+        r = self.client.post('/fintech/trigger/api/gibts_nicht/', **self.AUTH)
+        self.assertEqual(r.status_code, 404)
+        self.assertIn('update_price', r.json()['triggers'])
+        for bad in ('abc', '0', '-5', '101'):
+            r = self.client.post(f'{self.URL}?percent={bad}', **self.AUTH)
+            self.assertEqual(r.status_code, 400, bad)
+            self.assertIn('percent', r.json()['error'])
+
+    def test_round_robin_covers_every_asset(self):
+        from fintech.models import Asset
+        self._patch_fetch(self._ok)
+        seen = []
+        for _ in range(4):  # 30 % von 10 = 3 je Aufruf → nach 4 Aufrufen jedes Asset mindestens einmal
+            r = self.client.post(f'{self.URL}?percent=30', **self.AUTH)
+            self.assertEqual(r.status_code, 200)
+            data = r.json()
+            self.assertEqual(data['selected'], 3)
+            self.assertEqual(len(data['updated']), 3)
+            seen += [row['isin'] for row in data['updated']]
+        self.assertEqual(set(seen), set(self.ISINS))
+        self.assertEqual(len(set(seen[:9])), 9)  # die ersten drei Runden ohne Doppelte
+        self.assertFalse(Asset.objects.filter(price_attempted_at__isnull=True).exists())
+        self.assertEqual(Asset.objects.get(isin=self.ISINS[0]).current_price, Decimal('101'))
+
+    def test_failing_asset_does_not_abort_and_moves_to_the_back(self):
+        from fintech.models import Asset
+        broken = self.ISINS[0]
+
+        def fetch(command, isin, asset_class, yahoo_symbol=None):
+            if isin == broken:
+                raise RuntimeError('Comdirect 401')
+            return None if isin == self.ISINS[1] else Decimal('101')
+
+        self._patch_fetch(fetch)
+        data = self.client.post(f'{self.URL}?percent=50', **self.AUTH).json()
+        self.assertTrue(data['ok'])
+        self.assertEqual(data['selected'], 5)
+        self.assertEqual(len(data['updated']), 3)
+        failed = {row['isin']: row['error'] for row in data['failed']}
+        self.assertEqual(set(failed), {broken, self.ISINS[1]})
+        self.assertIn('Comdirect 401', failed[broken])
+        self.assertIsNotNone(Asset.objects.get(isin=broken).price_fetch_failing_since)
+        # Nächster Aufruf nimmt erst die übrigen fünf, das kaputte Asset kommt danach wieder dran
+        data = self.client.post(f'{self.URL}?percent=50', **self.AUTH).json()
+        self.assertEqual({row['isin'] for row in data['updated']}, set(self.ISINS[5:]))
+        data = self.client.post(f'{self.URL}?percent=10', **self.AUTH).json()
+        self.assertIn(broken, [row['isin'] for row in data['failed']])
+
+    def test_time_budget_reports_timeouts(self):
+        import time
+        from io import StringIO
+        from django.core.management import call_command
+        from fintech.management.commands.update_prices import Command
+
+        def slow(command, isin, asset_class, yahoo_symbol=None):
+            time.sleep(1)
+            return Decimal('101')
+
+        self._patch_fetch(slow)
+        command = Command(stdout=StringIO(), stderr=StringIO())
+        call_command(command, percent=100, time_budget=0.3)
+        self.assertEqual(command.results['selected'], 10)
+        self.assertEqual(len(command.results['timeout']), 10)
+        self.assertEqual(command.results['updated'], [])
