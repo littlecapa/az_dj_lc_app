@@ -71,6 +71,7 @@ from django.utils import timezone
 from core.jira_client import JiraClient, JiraApiError
 
 from fintech.models import Asset, Holdings, FondHolding
+from tasks.rotation import DEFAULT_TIME_BUDGET, Budget, check_percent, mark, pick
 from tasks.runner import TrackedCommandMixin
 from fintech.models_helper.asset_class import AssetClass
 from fintech.models_helper.etf_extend_source import EtfExtendSource
@@ -83,6 +84,8 @@ from fintech.apis.services.ark_holdings import get_holdings as get_ark_holdings
 from fintech.apis.services.name_matching import match_held_stock, load_aliases
 
 logger = logging.getLogger(__name__)
+
+ROTATION_JOB = "update_etf_holdings"  # Schlüssel für tasks.RoundRobinMark (--percent)
 
 
 def _report_save_error(fund, holding_isin, holding_name, error_detail):
@@ -163,6 +166,15 @@ class Command(TrackedCommandMixin, BaseCommand):
             type=str,
             help="Nur einen bestimmten Fonds aktualisieren.",
         )
+        parser.add_argument(
+            "--percent", type=float,
+            help="Round Robin: nur diesen Anteil (in %%) der Fonds, ältester Versuch zuerst (tasks/rotation.py).",
+        )
+        parser.add_argument(
+            "--time-budget", type=float, default=None,
+            help=f"Nur mit --percent: Zeitbudget in Sekunden (Default {DEFAULT_TIME_BUDGET}); "
+                 "danach angefangene Fonds werden noch fertig, weitere kommen im nächsten Lauf.",
+        )
 
     def _extend_from_ranked_list(self, fund, label, constituents, held_stock_assets, aliases, dry_run):
         """
@@ -215,6 +227,14 @@ class Command(TrackedCommandMixin, BaseCommand):
 
         return matched, errors
 
+    def _fund_done(self, fund, errors_before, errors_now):
+        """Ergebnis je Fonds für self.results (Fehler = Abruf- oder Speicherfehler in diesem Fonds)."""
+        row = {"isin": fund.isin, "name": fund.name}
+        if errors_now > errors_before:
+            self.results["failed"].append({**row, "error": f"{errors_now - errors_before} Fehler, Details im Log"})
+        else:
+            self.results["updated"].append(row)
+
     def _extend_dax_holdings(self, fund, held_stock_assets, aliases, dry_run):
         """Alle DAX-Positionen (Wikipedia), abzüglich bereits über JustETF
         gemappter. Gibt (matched_count, error_count) zurück."""
@@ -238,6 +258,14 @@ class Command(TrackedCommandMixin, BaseCommand):
     def handle(self, *args, **options):
         dry_run = options["dry_run"]
         isin_filter = options.get("isin")
+        percent = options.get("percent")
+        check_percent(percent)
+        time_budget = options.get("time_budget")
+        if percent is not None and time_budget is None:
+            time_budget = DEFAULT_TIME_BUDGET
+        budget = Budget(time_budget if percent is not None else None)
+        # Ergebnis für Aufrufer, die das Command-Objekt selbst ausführen (fintech/triggers.py)
+        self.results = {"selected": 0, "updated": [], "failed": [], "deferred": []}
 
         justetf = JustEtfRequest(
             "https://www.justetf.com/de/etf-profile.html?isin={isin}",
@@ -251,6 +279,9 @@ class Command(TrackedCommandMixin, BaseCommand):
         ).distinct().order_by("name")
         if isin_filter:
             funds = funds.filter(isin=isin_filter.upper())
+        if percent is not None:
+            funds = pick(ROTATION_JOB, list(funds), percent, key=lambda f: f.isin)
+        self.results["selected"] = len(funds)
 
         if not funds:
             self.stdout.write(self.style.WARNING("Keine gehaltenen ETFs/Fonds gefunden."))
@@ -274,6 +305,13 @@ class Command(TrackedCommandMixin, BaseCommand):
         extend_funds = []
 
         for fund in funds:
+            if budget.exhausted:
+                self.stdout.write(self.style.WARNING(f"--- {fund.isin} ({fund.name}) — Zeitbudget erschöpft, nächster Lauf ---"))
+                self.results["deferred"].append({"isin": fund.isin, "name": fund.name})
+                continue
+            if percent is not None and not dry_run:
+                mark(ROTATION_JOB, fund.isin)
+            errors_before = errors + save_errors
             if fund.ark_ticker:
                 self.stdout.write(f"--- {fund.isin} ({fund.name}) — Holdings-Quelle: ARK-CSV ({fund.ark_ticker}) ---")
                 try:
@@ -359,6 +397,7 @@ class Command(TrackedCommandMixin, BaseCommand):
                     save_errors += 1
                     _report_save_error(fund, holding_isin, h["name"], str(exc))
 
+            self._fund_done(fund, errors_before, errors + save_errors)
             if fund.extend_etf in (EtfExtendSource.DAX, EtfExtendSource.MSCI_WORLD):
                 extend_funds.append(fund)
 
@@ -376,6 +415,10 @@ class Command(TrackedCommandMixin, BaseCommand):
             )
 
             for fund in extend_funds:
+                if budget.exhausted:
+                    self.stdout.write(self.style.WARNING(
+                        f"--- Tail-Erweiterung {fund.isin} ({fund.name}) übersprungen — Zeitbudget erschöpft ---"))
+                    continue
                 self.stdout.write(f"--- Tail-Erweiterung: {fund.isin} ({fund.name}) ---")
                 if fund.extend_etf == EtfExtendSource.DAX:
                     self.stdout.write("  DAX-Tail-Erweiterung aktiv (extend_etf=DAX) …")

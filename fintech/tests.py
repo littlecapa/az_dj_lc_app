@@ -551,3 +551,119 @@ class UpdatePriceTriggerTests(TransactionTestCase):
         self.assertEqual(command.results['selected'], 10)
         self.assertEqual(len(command.results['timeout']), 10)
         self.assertEqual(command.results['updated'], [])
+
+
+@override_settings(TRIGGER_API_KEY='trigger-key')
+class MoreTriggerTests(TestCase):
+    """Trigger update_etf_holdings, update_news, update_week52 (fintech/triggers.py) mit Round Robin."""
+
+    AUTH = {'HTTP_AUTHORIZATION': 'Bearer trigger-key'}
+
+    def _post(self, name, percent):
+        r = self.client.post(f'/fintech/trigger/api/{name}/?percent={percent}', **self.AUTH)
+        self.assertEqual(r.status_code, 200, r.content)
+        return r.json()
+
+    def _asset(self, isin, asset_class='STOCK', quantity='1'):
+        from fintech.models import Asset, Holdings
+        asset = Asset.objects.create(isin=isin, name=f'Name {isin}', asset_class=asset_class)
+        Holdings.objects.create(asset=asset, quantity=Decimal(quantity), average_purchase_price=Decimal('1'))
+        return asset
+
+    def test_all_triggers_listed_and_need_key(self):
+        r = self.client.post('/fintech/trigger/api/gibts_nicht/', **self.AUTH)
+        self.assertEqual(set(r.json()['triggers']),
+                         {'update_price', 'update_etf_holdings', 'update_news', 'update_week52'})
+        for name in r.json()['triggers']:
+            self.assertEqual(self.client.post(f'/fintech/trigger/api/{name}/').status_code, 401, name)
+            self.assertEqual(self.client.post(f'/fintech/trigger/api/{name}/?percent=0', **self.AUTH).status_code,
+                             400, name)
+
+    def test_etf_holdings_round_robin(self):
+        from unittest import mock
+        from fintech.models import FondHolding
+        funds = [self._asset(f'IE00000000{i}', 'ETF') for i in range(3)]
+        stock = self._asset('US0000000001', quantity='0')
+        top = [{'isin': stock.isin, 'name': stock.name, 'percentage': Decimal('5')}]
+
+        def holdings(isin):
+            if isin == funds[1].isin:
+                raise RuntimeError('JustETF down')
+            return top
+
+        module = 'fintech.management.commands.update_etf_holdings'
+        with mock.patch(f'{module}.JustEtfRequest') as justetf, \
+                mock.patch(f'{module}._is_nested_fund', return_value=False):
+            justetf.return_value.get_top_holdings.side_effect = holdings
+            seen = []
+            for _ in range(3):
+                data = self._post('update_etf_holdings', 30)  # 30 % von 3 → 1 Fonds je Aufruf
+                self.assertEqual(data['selected'], 1)
+                seen += [row['isin'] for row in data['updated'] + data['failed']]
+        self.assertEqual(sorted(seen), sorted(f.isin for f in funds))
+        self.assertEqual(FondHolding.objects.filter(holding=stock).count(), 2)
+
+    def test_news_round_robin_and_time_budget(self):
+        from io import StringIO
+        from unittest import mock
+        from django.core.management import call_command
+        from fintech.management.commands.update_news import Command
+        from fintech.models import NewsArticle
+        from tasks.models import RoundRobinMark
+        rows = [{'isin': f'DE00000000{i}', 'name': f'Firma {i}', 'row_key': f'DE00000000{i}'} for i in range(4)]
+
+        def news(query, count):
+            if query.startswith('Firma 0'):
+                raise RuntimeError('Google 429')
+            return [{'link': f'https://example.org/{query}', 'title': query, 'source': 'X'}]
+
+        module = 'fintech.management.commands.update_news'
+        with mock.patch(f'{module}.get_news_target_rows', return_value=rows), \
+                mock.patch(f'{module}.YahooFinanceRequest') as yahoo, \
+                mock.patch(f'{module}.GoogleNewsRequest') as google:
+            yahoo.return_value.isin2news.return_value = []
+            google.return_value.search_news.side_effect = news
+            data = self._post('update_news', 50)
+            self.assertEqual(data['selected'], 2)
+            self.assertEqual([r['isin'] for r in data['failed']], ['DE000000000'])
+            self.assertEqual([r['isin'] for r in data['updated']], ['DE000000001'])
+            data = self._post('update_news', 50)
+            self.assertEqual([r['isin'] for r in data['updated']], ['DE000000002', 'DE000000003'])
+            self.assertEqual(NewsArticle.objects.count(), 3)
+
+            # Zeitbudget 0: nichts angefasst, nichts markiert
+            RoundRobinMark.objects.all().delete()
+            command = Command(stdout=StringIO(), stderr=StringIO())
+            call_command(command, percent=100, time_budget=0)
+            self.assertEqual(len(command.results['deferred']), 4)
+            self.assertFalse(RoundRobinMark.objects.exists())
+
+    def test_week52_only_due_assets(self):
+        from datetime import timedelta
+        from unittest import mock
+        from django.utils import timezone
+        from fintech.models import FiftyTwoWeekRange
+        fresh, blocked, expired, missing, broken = (self._asset(f'DE00000001{i}') for i in range(5))
+        self._asset('DE000000019', quantity='0')  # nur Look-Through, nicht auf /overall/
+        FiftyTwoWeekRange.objects.create(asset=fresh, week52_high=Decimal('9'), week52_low=Decimal('1'))
+        FiftyTwoWeekRange.objects.create(asset=blocked, skip_yahoo=True)
+        FiftyTwoWeekRange.objects.create(asset=expired, week52_high=Decimal('9'), week52_low=Decimal('1'),
+                                         fetched_at=timezone.now() - timedelta(days=400))
+
+        def fetch(isin):
+            if isin == broken.isin:
+                raise RuntimeError('yahoo: 404; comdirect: 401')
+            return Decimal('20'), Decimal('10'), 'yahoo'
+
+        with mock.patch('fintech.management.commands.update_week52.fetch_week52_eur', side_effect=fetch):
+            data = self._post('update_week52', 100)
+        self.assertEqual(data['due'], 3)
+        self.assertEqual({r['isin'] for r in data['updated']}, {expired.isin, missing.isin})
+        self.assertEqual([r['isin'] for r in data['failed']], [broken.isin])
+        self.assertEqual(FiftyTwoWeekRange.objects.get(asset=expired).week52_high, Decimal('20'))
+        self.assertEqual(FiftyTwoWeekRange.objects.get(asset=fresh).week52_high, Decimal('9'))
+        self.assertTrue(FiftyTwoWeekRange.objects.get(asset=blocked).skip_yahoo)
+
+        with mock.patch('fintech.management.commands.update_week52.fetch_week52_eur', side_effect=fetch):
+            data = self._post('update_week52', 20)  # 20 % von 5 Assets → 1, nur der fällige broken
+        self.assertEqual((data['due'], data['selected']), (1, 1))

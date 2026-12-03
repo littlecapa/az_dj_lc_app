@@ -58,3 +58,20 @@ class TaskRun(models.Model):
 
     def __str__(self):
         return f'{self.task} {self.started_at:%d.%m.%Y %H:%M} ({self.get_status_display()})'
+
+
+class RoundRobinMark(models.Model):
+    """Letzter Versuch je Element eines Round-Robin-Teillaufs (tasks/rotation.py), z. B. job='update_news',
+    key=ISIN. Elemente ohne Eintrag kommen zuerst dran, danach das mit dem ältesten Versuch."""
+
+    job = models.CharField(max_length=50)
+    key = models.CharField(max_length=200)
+    attempted_at = models.DateTimeField('Letzter Versuch', default=timezone.now)
+
+    class Meta:
+        verbose_name = 'Round-Robin-Stand'
+        verbose_name_plural = 'Round-Robin-Stände'
+        constraints = [models.UniqueConstraint(fields=['job', 'key'], name='tasks_roundrobin_job_key')]
+
+    def __str__(self):
+        return f'{self.job}: {self.key} ({self.attempted_at:%d.%m.%Y %H:%M})'

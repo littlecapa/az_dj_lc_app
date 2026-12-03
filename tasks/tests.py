@@ -146,3 +146,38 @@ class TaskPageTests(TestCase):
         self.assertContains(r, 'Kein Log')  # Cowork-Tasks ohne Läufe
         r = self.client.get(f'/tasks/{task.pk}/')
         self.assertContains(r, 'Yahoo 429')
+
+
+class RotationTests(TestCase):
+    """tasks/rotation.py: Round Robin für Teilläufe (--percent)."""
+
+    def test_pick_unmarked_first_then_oldest(self):
+        from .models import RoundRobinMark
+        from .rotation import mark, pick
+        items = ['a', 'b', 'c', 'd']
+        self.assertEqual(pick('job', items, 50), ['a', 'b'])
+        mark('job', 'a')
+        mark('job', 'b')
+        self.assertEqual(pick('job', items, 50), ['c', 'd'])
+        mark('job', 'c')
+        mark('job', 'd')
+        RoundRobinMark.objects.filter(key='b').update(attempted_at=timezone.now() - datetime.timedelta(days=1))
+        self.assertEqual(pick('job', items, 25), ['b'])
+        # anderer Job hat seinen eigenen Stand
+        self.assertEqual(pick('other', items, 25), ['a'])
+
+    def test_share_rounds_up_and_total(self):
+        from .rotation import pick, share
+        self.assertEqual(share(['x'] * 43, 10), 5)
+        self.assertEqual(share(7, 10), 1)
+        self.assertEqual(share([], 10), 0)
+        # Anteil bezogen auf alle 10, ausgewählt aus den 3 fälligen
+        self.assertEqual(pick('job', ['a', 'b', 'c'], 20, total=10), ['a', 'b'])
+
+    def test_check_percent(self):
+        from .rotation import check_percent
+        check_percent(None)
+        check_percent(100)
+        for bad in (0, -1, 100.5):
+            with self.assertRaises(CommandError):
+                check_percent(bad)

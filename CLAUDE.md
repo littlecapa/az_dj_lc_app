@@ -21,7 +21,16 @@
 - Maschinelle Trigger: `POST /fintech/trigger/api/<name>/` (`fintech/triggers.py`, Registry `TRIGGERS`), Auth nur
   `Authorization: Bearer <TRIGGER_API_KEY>` (Azure-App-Setting, nie ins Repo) — `FINTECH_API_KEY` und Session gelten
   dort nicht, der Trigger-Key öffnet nichts anderes. Antwort JSON (`updated`/`skipped`/`failed`/`timeout`).
-  Aktuell nur `update_price?percent=10` (Default 10). Neue Trigger nur als kurze Teilläufe (< Gunicorn-Timeout 180 s).
+  Trigger: `update_price`, `update_etf_holdings`, `update_news`, `update_week52`, alle mit `?percent=X` (Default 10) =
+  gleichnamiger Command mit `--percent X` (Zeitbudget 120 s, `--time-budget`), zählt als regulärer Lauf (TaskRun).
+  Reihenfolge außer bei update_prices über `tasks/rotation.py` (`RoundRobinMark` je job/key: nie versucht zuerst,
+  dann ältester Versuch; Versuch wird vor der Arbeit vermerkt, wegen Zeitbudget Übersprungenes bleibt vorn).
+  Neue Trigger nur als kurze Teilläufe (< Gunicorn-Timeout 180 s). Aufrufer ist cron-job.org (Header im Job).
+  Die Leisure-Vorschläge (Claude-Routinen) laufen nicht hier, sondern über den API-Trigger der Routine selbst.
+- 52-Wochen-Hoch/Tief: `python manage.py update_week52 [--isin ISIN] [--dry-run] [--percent X]` — holt fehlende oder
+  abgelaufene `FiftyTwoWeekRange` (Yahoo, Fallback Comdirect) für Assets mit quantity > 0, `skip_yahoo` und gültige
+  Einträge bleiben. Bei `--percent` bezieht sich der Anteil auf alle Assets, gewählt wird nur unter den fälligen.
+  Task „52-Wochen-Hoch/Tief aktualisieren“ per Migration `tasks/0010`. `/fintech/overall/` lädt weiterhin lazy nach.
 - Portfolio-Historie: `update_prices` speichert nach jedem regulären Lauf (nicht bei `--dry-run`) die Summary von
   `/fintech/winner/` (Investiert, Aktuell, Gesamt %) als `PortfolioSnapshot` (ein Eintrag je Tag, spätere Läufe
   überschreiben). Berechnung gemeinsam in `fintech/services.py` (`winner_rows`/`winner_totals`/`save_portfolio_snapshot`).
@@ -78,7 +87,7 @@
   MCP `get_tasks`/`get_task` (`tasks/mcp_tools.py`, eingehängt in `/leisure/mcp`) — Cowork Scheduled Tasks holen ihren
   Prompt darüber, Prompt-Änderungen also im Admin, nicht in Cowork. Inaktive Tasks liefert der MCP-Server nicht aus.
   Server-Tasks (`executor=server`, `command` = Management-Command): Commands mit `TrackedCommandMixin`
-  (`tasks/runner.py`; aktuell update_prices, update_news, update_etf_holdings) schreiben bei jedem regulären Lauf einen
+  (`tasks/runner.py`; aktuell update_prices, update_news, update_etf_holdings, update_week52) schreiben bei jedem regulären Lauf einen
   `TaskRun` — Dry-Run/Teilläufe (`untracked_options`) nicht; hängende Läufe > 30 Min gelten als Timeout.
   Claude-Tasks (cowork/cloud) melden ihre Läufe selbst per MCP `log_task_run`.
   Übersicht `/tasks/` (nur Staff): rot = letzter Lauf fehlgeschlagen oder überfällig (Intervall + 25 %, nur `run_days`).

@@ -6,9 +6,16 @@ Gedacht für kurze, wiederholbare Teilläufe: jeder Aufruf muss deutlich unter d
 bleiben. Antwort immer JSON. Auth nur per TRIGGER_API_KEY — FINTECH_API_KEY und Admin-Session gelten hier
 bewusst nicht (CSRF ist aus, weil es keine Session-Auth gibt), der Trigger-Key öffnet umgekehrt nichts anderes.
 
-Neuen Trigger anbinden: Funktion ``(request) -> dict`` schreiben und in TRIGGERS eintragen. Fehlerhafte
-Parameter als TriggerError melden (→ 400). Lange Jobs vorher in Teilläufe zerlegen (wie update_prices
---percent), sonst läuft der Aufruf in den Timeout.
+Trigger (alle mit ?percent=X, Default 10, Round Robin + Zeitbudget 120 s):
+    update_price         python manage.py update_prices --percent X
+    update_etf_holdings  python manage.py update_etf_holdings --percent X
+    update_news          python manage.py update_news --percent X
+    update_week52        python manage.py update_week52 --percent X
+
+Neuen Trigger anbinden: Management-Command mit --percent/--time-budget und self.results bauen (Muster:
+update_news, Reihenfolge über tasks/rotation.py) und mit _command_trigger(...) in TRIGGERS eintragen —
+oder eine eigene Funktion ``(request) -> dict``. Fehlerhafte Parameter als TriggerError melden (→ 400).
+Die Leisure-Vorschläge (Claude-Routinen) laufen nicht hier, sondern über den API-Trigger der Routine selbst.
 """
 
 import io
@@ -34,10 +41,7 @@ def _param(request, name):
     return request.GET.get(name) or request.POST.get(name)
 
 
-def _update_price(request):
-    """Round-Robin-Kursupdate: ?percent=10 → 10 % der Assets, deren letzter Abrufversuch am längsten her ist."""
-    from fintech.management.commands.update_prices import Command
-
+def _percent(request):
     raw = _param(request, 'percent')
     try:
         percent = float(raw) if raw not in (None, '') else DEFAULT_PERCENT
@@ -45,14 +49,28 @@ def _update_price(request):
         raise TriggerError(f'percent muss eine Zahl sein, nicht {raw!r}')
     if not 0 < percent <= 100:
         raise TriggerError('percent muss größer als 0 und höchstens 100 sein')
+    return percent
 
-    command = Command(stdout=io.StringIO(), stderr=io.StringIO())
-    call_command(command, percent=percent)
-    return {'percent': percent, **command.results}
+
+def _command_trigger(command_name):
+    """Trigger, der den Management-Command *command_name* mit --percent aufruft und dessen results liefert.
+    Als regulärer Lauf protokolliert (TaskRun), weil --percent keine untracked_option ist."""
+    def run(request):
+        from importlib import import_module
+        percent = _percent(request)
+        command = import_module(f'fintech.management.commands.{command_name}').Command(
+            stdout=io.StringIO(), stderr=io.StringIO())
+        call_command(command, percent=percent)
+        return {'percent': percent, **command.results}
+    run.__name__ = f'trigger_{command_name}'
+    return run
 
 
 TRIGGERS = {
-    'update_price': _update_price,
+    'update_price': _command_trigger('update_prices'),
+    'update_etf_holdings': _command_trigger('update_etf_holdings'),
+    'update_news': _command_trigger('update_news'),
+    'update_week52': _command_trigger('update_week52'),
 }
 
 
