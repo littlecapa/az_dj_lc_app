@@ -409,6 +409,28 @@ class SuggestionTests(TestCase):
 
 @override_settings(STORAGES={'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'}})
 class LeisureIndexTests(TestCase):
+    def test_event_review_sorted_by_votes(self):
+        def event(artist, days, up=0, down=0):
+            date = (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
+            s = Suggestion.objects.create(kind=Suggestion.Kind.EVENT, name=f'{artist} @ X, {date}',
+                                          payload={'artist': artist, 'venue': 'X', 'date': date})
+            for i in range(up):
+                EventVote.objects.create(suggestion=s, name=f'up{i}', vote=EventVote.Vote.UP)
+            for i in range(down):
+                EventVote.objects.create(suggestion=s, name=f'down{i}', vote=EventVote.Vote.DOWN)
+        event('Früh', 10, up=1, down=1)
+        event('Mittel', 20, up=2)
+        event('Spät', 30, up=3, down=1)
+        event('Leer', 40)
+        self.client.force_login(User.objects.create_superuser('admin', password='x'))
+
+        def order(url):
+            html = self.client.get(url).content.decode()
+            return sorted(('Früh', 'Mittel', 'Spät', 'Leer'), key=lambda a: html.index(f'<td>{a}</td>'))
+        self.assertEqual(order('/leisure/new_events'), ['Früh', 'Mittel', 'Spät', 'Leer'])
+        # Mittel und Spät beide +2: mehr 👍 zuerst; Früh (0) und Leer (0) danach nach Datum
+        self.assertEqual(order('/leisure/new_events?sort=votes'), ['Spät', 'Mittel', 'Früh', 'Leer'])
+
     def test_pending_counts_without_order_by(self):
         """SQL Server verbietet ORDER BY created_at (Meta.ordering) neben GROUP BY kind."""
         from leisure.views import pending_counts

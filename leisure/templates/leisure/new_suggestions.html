@@ -7,7 +7,7 @@
 <div class="container my-4">
   <h2>{{ page.title }}</h2>
   {% if is_event %}
-  <p class="text-muted small">Von Claude gefundene Konzerte, nach Datum. 👍 übernimmt das Konzert in die Upcoming Events, 👎 verwirft es. Liegt es an einer neuen Venue, erst die Venue unter <a href="{% url 'leisure:new-venues' %}">Neue Venues</a> übernehmen. Ohne Auswahl bleibt der Vorschlag offen.</p>
+  <p class="text-muted small">Von Claude gefundene Konzerte, {% if by_votes %}nach Bewertung der Freunde (👍 minus 👎, bei Gleichstand nach Datum){% else %}nach Datum{% endif %}. 👍 übernimmt das Konzert in die Upcoming Events, 👎 verwirft es. Liegt es an einer neuen Venue, erst die Venue unter <a href="{% url 'leisure:new-venues' %}">Neue Venues</a> übernehmen. Ohne Auswahl bleibt der Vorschlag offen.</p>
   <p class="small">Abstimmung mit Freunden (öffentlich, ohne Login): <a href="{% url 'leisure:event-voting' %}">{{ request.scheme }}://{{ request.get_host }}{% url 'leisure:event-voting' %}</a></p>
   {% else %}
   <p class="text-muted small">Vorschläge von Claude, neueste oben. 👍 mit Rating übernimmt den {{ page.label }}, 👎 setzt ihn auf die Blacklist (wird nie wieder vorgeschlagen). Ohne Auswahl bleibt der Vorschlag offen.</p>
@@ -15,6 +15,12 @@
   {% if messages %}{% for m in messages %}<div class="alert alert-{% if m.tags == 'error' %}danger{% else %}{{ m.tags }}{% endif %} py-2">{{ m }}</div>{% endfor %}{% endif %}
 
   {% if pending %}
+  {% if is_event %}
+  <div class="btn-group btn-group-sm mb-3" role="group" aria-label="Sortierung">
+    <a href="{% url 'leisure:new-events' %}" class="btn btn-outline-secondary{% if not by_votes %} active{% endif %}">Nach Datum</a>
+    <a href="{% url 'leisure:new-events' %}?sort=votes" class="btn btn-outline-secondary{% if by_votes %} active{% endif %}">Nach Bewertung</a>
+  </div>
+  {% endif %}
   <form method="post">
     {% csrf_token %}
     <div class="table-responsive">

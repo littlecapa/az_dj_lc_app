@@ -77,11 +77,16 @@ def _review(request, kind):
         return redirect(page['url'])
 
     is_event = kind == Suggestion.Kind.EVENT
-    if is_event:  # Konzerte nach Datum, mit Stimmen der Freunde
+    by_votes = False
+    if is_event:  # Konzerte nach Datum, mit Stimmen der Freunde; ?sort=votes: beste Bewertung zuerst
         pending = _with_event_data(pending.prefetch_related('votes'))
+        by_votes = request.GET.get('sort') == 'votes'
+        if by_votes:  # 👍 minus 👎, bei Gleichstand mehr 👍 vorn, sonst bleibt die Datumsfolge (stabile Sortierung)
+            pending.sort(key=lambda s: (-(s.tally['up'] - s.tally['down']), -s.tally['up']))
     decided = Suggestion.objects.filter(kind=kind).exclude(status=Suggestion.Status.PENDING)
     return render(request, 'leisure/new_suggestions.html', {
         'page': page, 'is_venue': kind == Suggestion.Kind.VENUE, 'is_event': is_event, 'pending': pending,
+        'by_votes': by_votes,
         'decided': decided.order_by('-decided_at')[:10], 'ratings': range(10, 0, -1)})
 
 
