@@ -19,12 +19,18 @@ PAGES = {
 }
 
 
+def pending_counts():
+    """Offene Vorschläge je Art als (kind, n). order_by() hebt Meta.ordering auf: SQL Server lehnt ORDER BY
+    created_at neben GROUP BY kind ab (Fehler 8127), SQLite nicht – deshalb fällt das nur live auf."""
+    return (Suggestion.objects.filter(status=Suggestion.Status.PENDING).order_by()
+            .values_list('kind').annotate(n=Count('pk')))
+
+
 @superuser_required
 def index(request):
     """Kachel-Übersicht von Leisure, nur für den Superuser (ohne Login → Anmeldung).
     Die Abstimmseite selbst bleibt öffentlich, nur die Übersicht nicht."""
-    pending = dict(Suggestion.objects.filter(status=Suggestion.Status.PENDING)
-                   .values_list('kind').annotate(n=Count('pk')))
+    pending = dict(pending_counts())
     return render(request, 'leisure/index.html', {
         'pending': {kind: pending.get(kind, 0) for kind in Suggestion.Kind.values},
         'upcoming': UpcomingEvent.objects.filter(date__gte=timezone.localdate()).count(),

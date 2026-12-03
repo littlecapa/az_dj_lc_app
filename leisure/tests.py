@@ -409,6 +409,13 @@ class SuggestionTests(TestCase):
 
 @override_settings(STORAGES={'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'}})
 class LeisureIndexTests(TestCase):
+    def test_pending_counts_without_order_by(self):
+        """SQL Server verbietet ORDER BY created_at (Meta.ordering) neben GROUP BY kind."""
+        from leisure.views import pending_counts
+        query = pending_counts().query
+        self.assertFalse(query.default_ordering)
+        self.assertEqual(query.order_by, ())
+
     def test_anonymous_is_sent_to_login(self):
         response = self.client.get('/leisure/')
         self.assertEqual(response.status_code, 302)
