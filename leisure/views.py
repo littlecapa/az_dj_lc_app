@@ -19,19 +19,18 @@ PAGES = {
 }
 
 
+@superuser_required
 def index(request):
-    """Kachel-Übersicht von Leisure. Öffentlich ist nur die Abstimmung, alles andere sieht nur der Superuser."""
-    context = {}
-    if request.user.is_superuser:
-        pending = dict(Suggestion.objects.filter(status=Suggestion.Status.PENDING)
-                       .values_list('kind').annotate(n=Count('pk')))
-        context = {
-            'pending': {kind: pending.get(kind, 0) for kind in Suggestion.Kind.values},
-            'upcoming': UpcomingEvent.objects.filter(date__gte=timezone.localdate()).count(),
-            'artists': Artist.objects.count(),
-            'venues': Venue.objects.count(),
-        }
-    return render(request, 'leisure/index.html', context)
+    """Kachel-Übersicht von Leisure, nur für den Superuser (ohne Login → Anmeldung).
+    Die Abstimmseite selbst bleibt öffentlich, nur die Übersicht nicht."""
+    pending = dict(Suggestion.objects.filter(status=Suggestion.Status.PENDING)
+                   .values_list('kind').annotate(n=Count('pk')))
+    return render(request, 'leisure/index.html', {
+        'pending': {kind: pending.get(kind, 0) for kind in Suggestion.Kind.values},
+        'upcoming': UpcomingEvent.objects.filter(date__gte=timezone.localdate()).count(),
+        'artists': Artist.objects.count(),
+        'venues': Venue.objects.count(),
+    })
 
 
 def _with_event_data(suggestions):

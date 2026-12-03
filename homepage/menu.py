@@ -19,7 +19,8 @@ SECTIONS = [
         ('fintech_demo:fintech-index', '🎭', 'Fintech-Demo', 'Der Fintech-Bereich mit Beispieldaten.', 'public'),
     ]),
     ('🎶 Freizeit', [
-        ('leisure:index', '🎤', 'Leisure', 'Konzerte, Artists und Venues: Vorschläge prüfen und abstimmen.', 'public'),
+        # immer sichtbar: ohne Login führt /leisure/ zur Anmeldung
+        ('leisure:index', '🎤', 'Leisure', 'Konzerte, Artists und Venues: Vorschläge prüfen (Login nötig).', 'public'),
         ('leisure:event-voting', '🗳', 'Konzert-Abstimmung', 'Freunde stimmen ab, zu welchen Konzerten sie mitkommen.', 'public'),
         ('bordkasse:index', '⛵', 'Bordkasse', 'Gemeinsame Kasse und Einkaufsliste für Segeltörns.', 'public'),
         ('travel:index', '✈️', 'Reisen', 'Flug- und Routensuche.', 'public'),

@@ -126,7 +126,7 @@
 - Übersicht: `/menue/` listet alle Bereiche als Kacheln (`homepage/menu.py`, `SECTIONS` mit Zugriffsstufe
   public/login/staff/superuser — gezeigt wird nur, was der Benutzer öffnen darf). Neue Bereiche dort eintragen.
   Kachel-Stil gemeinsam in `homepage/_tiles_style.html` (Fintech, Leisure, Menü). `/leisure/` ist die
-  Leisure-Kachelseite: öffentlich nur die Abstimmung, der Rest nur für Staff.
+  Leisure-Kachelseite, nur für den Superuser (ohne Login → Anmeldung); öffentlich bleibt nur `/leisure/new_events/voting` selbst.
 - Zugriff: private Bereiche (Fintech, Tasks, Leisure-Verwaltung, MCP, Jira, Telegram, Blutdruck, API-Übersicht,
   Rezepte schreiben) nur für den **Superuser** (`core/access.py`: `superuser_required`, `SuperuserRequiredMixin`,
   `is_owner`) — `is_staff` allein reicht nie. Staff-Konten bekommen Rechte nur über Gruppen im Django-Admin,

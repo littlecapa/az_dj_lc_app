@@ -8,7 +8,7 @@
 <div class="container py-5">
     <h2 class="mb-4">Leisure</h2>
 
-    <!-- Freunde (öffentlich) -->
+    <!-- Freunde: die Abstimmseite ist öffentlich, Link an Freunde schicken -->
     <div class="ft-group-label">🎟 Mit Freunden</div>
     <div class="row g-3 mb-2">
         <div class="col-md-4">
@@ -20,7 +20,6 @@
         </div>
     </div>
 
-    {% if request.user.is_superuser %}
     <!-- Vorschläge der Cloud-Routinen -->
     <div class="ft-group-label">💡 Vorschläge prüfen</div>
     <div class="row g-3 mb-2">
@@ -91,6 +90,5 @@
             </a>
         </div>
     </div>
-    {% endif %}
 </div>
 {% endblock %}

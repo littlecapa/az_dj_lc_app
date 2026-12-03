@@ -409,18 +409,21 @@ class SuggestionTests(TestCase):
 
 @override_settings(STORAGES={'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'}})
 class LeisureIndexTests(TestCase):
-    def test_anonymous_sees_only_voting(self):
+    def test_anonymous_is_sent_to_login(self):
         response = self.client.get('/leisure/')
-        self.assertContains(response, 'href="/leisure/new_events/voting"')
-        self.assertNotContains(response, 'href="/leisure/new_events"')
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response['Location'].startswith('/admin/login/'))
+        self.assertIn('next=/leisure/', response['Location'])
+        self.assertEqual(self.client.get('/leisure/new_events/voting').status_code, 200)  # Abstimmung bleibt öffentlich
 
     def test_only_superuser_sees_tiles_with_counts(self):
         Suggestion.objects.create(kind=Suggestion.Kind.EVENT, name='Sting @ Arena di Verona, 2099-07-14',
                                   payload={'artist': 'Sting', 'venue': 'Arena di Verona', 'date': '2099-07-14'})
         self.client.force_login(User.objects.create_user('staff', password='x', is_staff=True))
-        self.assertNotContains(self.client.get('/leisure/'), 'href="/leisure/new_events"')
+        self.assertEqual(self.client.get('/leisure/').status_code, 302)
         self.client.force_login(User.objects.create_superuser('admin', password='x'))
         response = self.client.get('/leisure/')
+        self.assertContains(response, 'href="/leisure/new_events/voting"')
         self.assertContains(response, 'href="/leisure/new_events"')
         self.assertContains(response, 'href="/admin/leisure/artist/"')
         self.assertContains(response, 'Neue Konzerte <span class="badge text-bg-primary">1</span>')
