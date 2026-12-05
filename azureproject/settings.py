@@ -15,12 +15,17 @@ from django.core.exceptions import ImproperlyConfigured
 import os
 from dotenv import load_dotenv
 import logging
-DEFAULT_LOG_LEVEL = 'INFO'
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 ENVIRONMENT = os.getenv('DJANGO_ENV', 'development')  # default to 'development'
+
+# In Production WARNING: Der App-Insights-Agent im App Service exportiert alles ab
+# diesem Level; INFO aus den Fintech-Läufen (Trigger-Endpunkte) sprengte das
+# Tageslimit von 0,1 GB. Zum Debuggen App-Setting LOG_LEVEL=INFO setzen.
+# Die GitHub-Workflows setzen LOG_LEVEL=INFO (dort ohne App Insights).
+DEFAULT_LOG_LEVEL = os.getenv('LOG_LEVEL', 'WARNING' if ENVIRONMENT == 'production' else 'INFO').upper()
 DEBUG = ENVIRONMENT == 'development'
 
 LOG_DIR = os.path.join(BASE_DIR, 'logs')

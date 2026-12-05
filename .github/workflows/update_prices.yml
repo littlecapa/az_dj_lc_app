@@ -43,6 +43,7 @@ jobs:
       SQL_SERVER: lcsqlserver-live
       SQL_RG: RG_LC
       DJANGO_ENV: production
+      LOG_LEVEL: INFO  # Laufprotokoll im Actions-Log (Default in Production: WARNING)
       DJANGO_SETTINGS_MODULE: azureproject.production
       FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
       FINTECH_API_KEY: ${{ secrets.FINTECH_API_KEY }}
