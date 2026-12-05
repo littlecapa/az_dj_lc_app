@@ -104,7 +104,9 @@
   (WordPress bei IONOS), rechts alt (scbb.de); URLs in `SCBB_TARGETS` (`homepage/views.py`), `ScbbCheck.site` = neu/alt.
   `POST /scbb/check/` prüft beide parallel (Drossel 5 s je Seite): je Seite 3 Aufrufe (`SCBB_CHECK_SAMPLES`, Timeout 10 s),
   gespeichert werden Median der Gesamtzeit (`response_time_ms`) und der Serverzeit bis zu den Headern (`server_time_ms`,
-  `response.elapsed`). Worst Case bleibt unter dem curl-Limit 40 s von `trigger_price_update.sh`/`update_prices.yml`, die den Check mit aufrufen.
+  `response.elapsed`). Ein Timeout wird einmal wiederholt (kalter Start bei IONOS): klappt die Wiederholung, zählt der
+  Check als erreichbar mit `cold_start=True` (Timeout-Aufruf nicht im Median), Fehler erst beim zweiten Timeout.
+  Nach `SCBB_CHECK_BUDGET` (25 s) startet kein weiterer Aufruf. Worst Case bleibt unter dem curl-Limit 40 s von `trigger_price_update.sh`/`update_prices.yml`, die den Check mit aufrufen.
 - Turnieranmeldung (SC Bonn Beuel): App `turnieranmeldung`, Voranmeldung zu Blitz- (1. Dienstag) und
   Schnellschachturnieren (2. Dienstag). Die Oberfläche für Spieler liegt **nicht** hier, sondern als Widget auf der
   Vereins-Homepage (Repo homepage_scbb, `theme/scbb/assets/js/anmeldung.js`); hier nur REST-API, Admin und Export.

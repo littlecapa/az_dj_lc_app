@@ -9,7 +9,8 @@
     <p class="text-muted">Erreichbarkeit und Antwortzeiten der Vereins-Homepages – links die neue, rechts die alte. Zeiten in Berlin-Zeit.</p>
     <p class="text-muted small">Je Check wird die Startseite mehrmals direkt hintereinander vom Azure-Server abgerufen; gezeigt wird der Median.
         <strong>Server</strong> = Zeit bis zur ersten Antwort (Verbindungsaufbau + WordPress),
-        <strong>Gesamt</strong> = bis das HTML komplett geladen ist (ohne Bilder/CSS).</p>
+        <strong>Gesamt</strong> = bis das HTML komplett geladen ist (ohne Bilder/CSS).
+        Läuft ein Aufruf in den Timeout (10 s), wird er einmal wiederholt; klappt das, gilt die Seite als erreichbar, aber „kalt“ gestartet.</p>
 
     <button id="scbb-check-btn" class="btn btn-primary mb-3" type="button">
         Jetzt prüfen
@@ -22,7 +23,7 @@
             <h3 class="h4 mb-1">{{ site.label }}</h3>
             <p class="text-muted small">
                 <a href="{{ site.target_url }}" target="_blank" rel="noopener">{{ site.target_url }}</a>
-                — {{ site.total_checks }} Check{{ site.total_checks|pluralize:"s" }} bisher.
+                — {{ site.total_checks }} Check{{ site.total_checks|pluralize:"s" }} bisher{% if site.cold_starts %}, davon {{ site.cold_starts }} mit kaltem Start (erst nach Wiederholung erreichbar){% endif %}.
             </p>
 
             <div class="card mb-3">
@@ -35,6 +36,7 @@
                             {% if site.latest_check.server_time_ms is not None %}Server: <strong>{{ site.latest_check.server_time_ms }} ms</strong>,{% endif %}
                             Gesamt: <strong>{{ site.latest_check.response_time_ms }} ms</strong>
                             <span class="text-muted small">(Median aus {{ site.latest_check.samples }})</span>
+                            {% if site.latest_check.cold_start %}<br><span class="text-warning">Langsam: erster Aufruf im Timeout, Wiederholung erfolgreich (kalter Start).</span>{% endif %}
                             {% if site.latest_check.error %}<br><span class="text-danger">{{ site.latest_check.error }}</span>{% endif %}
                         </p>
                     {% else %}

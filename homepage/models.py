@@ -109,6 +109,7 @@ class ScbbCheck(models.Model):
     server_time_ms = models.PositiveIntegerField(null=True, blank=True, help_text="Median der Zeit bis zu den Antwort-Headern (Verbindung + Server). Leer bei alten Checks.")
     samples = models.PositiveSmallIntegerField(default=1, help_text="Anzahl der Aufrufe, aus denen der Median stammt.")
     error = models.CharField(max_length=255, blank=True)
+    cold_start = models.BooleanField(default=False, help_text="Ein Aufruf lief in den Timeout, die Wiederholung klappte (kalter Start bei IONOS).")
 
     class Meta:
         ordering = ['-checked_at']

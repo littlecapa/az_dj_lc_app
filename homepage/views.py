@@ -619,6 +619,12 @@ SCBB_CHECK_TIMEOUT = 10
 # den ersten „kalten“ Aufruf). Beide Seiten werden parallel geprüft, damit der Endpoint auch im
 # schlechtesten Fall (alle Aufrufe im Timeout) unter dem curl-Limit von 40 s in Cron/Workflow bleibt.
 SCBB_CHECK_SAMPLES = 3
+# Läuft ein Aufruf in den Timeout, wird er einmal wiederholt: IONOS fährt PHP nach Ruhepausen erst wieder
+# hoch („kalter Start“), das dauerte gelegentlich > 10 s. Klappt die Wiederholung, zählt der Check als
+# erreichbar (cold_start=True); der Timeout-Aufruf fließt nicht in den Median. Fehler erst beim zweiten Mal.
+# Nach SCBB_CHECK_BUDGET Sekunden startet kein weiterer Aufruf mehr (Median aus weniger Aufrufen), damit der
+# schlechteste Fall (Timeout + Aufrufe knapp unter dem Timeout) unter dem curl-Limit von 40 s bleibt.
+SCBB_CHECK_BUDGET = 25
 # Verhindert, dass viele schnell aufeinanderfolgende Aufrufe (Button-Doppelklick,
 # Cron-Fehlkonfiguration) die Seiten mit Requests fluten oder die Tabelle vollmüllen.
 SCBB_CHECK_MIN_INTERVAL = timedelta(seconds=5)
@@ -630,15 +636,28 @@ def measure_scbb_site(site):
     """
     Ruft die Startseite von `site` SCBB_CHECK_SAMPLES-mal auf (jeweils neue Verbindung) und liefert die
     Mediane von Gesamtzeit (bis das HTML komplett da ist) und Serverzeit (bis die Antwort-Header da sind,
-    `response.elapsed`). Bricht beim ersten Fehler ab. Kein DB-Zugriff, läuft im Thread.
+    `response.elapsed`). Ein Timeout wird einmal wiederholt (kalter Start), sonst Abbruch beim ersten Fehler. Kein DB-Zugriff, läuft im Thread.
     """
     url = SCBB_TARGETS[site]
     totals, server_times = [], []
     status_code, error = None, ""
-    for _ in range(SCBB_CHECK_SAMPLES):
+    cold_start = False
+    begin = time.monotonic()
+    while len(totals) < SCBB_CHECK_SAMPLES:
+        if totals and time.monotonic() - begin >= SCBB_CHECK_BUDGET:
+            break
         start = time.monotonic()
         try:
             response = requests.get(url, headers=CHESS_MAG_CHECK_HEADERS, timeout=SCBB_CHECK_TIMEOUT)
+        except requests.Timeout as exc:
+            if not cold_start and time.monotonic() - begin < SCBB_CHECK_BUDGET:
+                cold_start = True
+                logger.info(f"SCBB-Check: {url} Timeout, wiederhole (kalter Start?): {exc}")
+                continue
+            error = str(exc)[:255]
+            totals.append(time.monotonic() - start)
+            logger.warning(f"SCBB-Check: {url} nicht erreichbar: {exc}")
+            break
         except requests.RequestException as exc:
             error = str(exc)[:255]
             totals.append(time.monotonic() - start)
@@ -660,6 +679,7 @@ def measure_scbb_site(site):
         'server_time_ms': median_ms(server_times),
         'samples': len(totals),
         'error': error,
+        'cold_start': cold_start and not error,
     }
 
 
@@ -699,6 +719,7 @@ def scbb_check_api(request):
             'response_time_ms': check.response_time_ms,
             'server_time_ms': check.server_time_ms,
             'samples': check.samples,
+            'cold_start': check.cold_start,
             'error': check.error,
             'throttled': site in recent,
         }
@@ -717,6 +738,7 @@ def _scbb_site_context(site):
         'target_url': SCBB_TARGETS[site],
         'latest_check': checks[-1] if checks else None,
         'total_checks': qs.count(),
+        'cold_starts': qs.filter(cold_start=True).count(),
         'chart': {
             'status_labels': [str(r['status_code']) if r['status_code'] is not None else 'Fehler' for r in status_counts],
             'status_data': [r['count'] for r in status_counts],

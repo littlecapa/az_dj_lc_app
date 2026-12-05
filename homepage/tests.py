@@ -109,6 +109,55 @@ class ScbbMonitorTests(TestCase):
         self.assertEqual(data['neu']['error'], 'weg')
         self.assertIsNone(data['neu']['server_time_ms'])
 
+    def test_timeout_is_retried_once_as_cold_start(self):
+        import datetime
+        from unittest.mock import Mock, patch
+        import requests
+        from .views import SCBB_TARGETS
+        calls = []
+
+        def fake(url, **kwargs):
+            calls.append(url)
+            if url == SCBB_TARGETS['neu'] and calls.count(url) == 1:
+                raise requests.ReadTimeout('Read timed out.')
+            return Mock(status_code=200, elapsed=datetime.timedelta(milliseconds=150))
+
+        with patch('homepage.views.requests.get', side_effect=fake):
+            data = self.client.post('/scbb/check/').json()
+        self.assertEqual(data['neu']['status_code'], 200)
+        self.assertTrue(data['neu']['cold_start'])
+        self.assertEqual(data['neu']['error'], '')
+        self.assertEqual(data['neu']['samples'], 3)  # Timeout-Aufruf zählt nicht mit
+        self.assertEqual(calls.count(SCBB_TARGETS['neu']), 4)
+        self.assertFalse(data['alt']['cold_start'])
+        response = self.client.get('/scbb/')
+        self.assertContains(response, 'kalter Start')
+
+    def test_second_timeout_is_an_error(self):
+        from unittest.mock import patch
+        import requests
+        with patch('homepage.views.requests.get', side_effect=requests.ReadTimeout('Read timed out.')) as get:
+            data = self.client.post('/scbb/check/').json()
+        self.assertIsNone(data['neu']['status_code'])
+        self.assertEqual(data['neu']['error'], 'Read timed out.')
+        self.assertFalse(data['neu']['cold_start'])
+        self.assertEqual(get.call_count, 4)  # je Seite: Timeout + eine Wiederholung
+
+    def test_budget_stops_further_samples(self):
+        import datetime
+        from unittest.mock import Mock, patch
+        from .views import measure_scbb_site
+        clock = [0.0]
+
+        def fake(url, **kwargs):
+            clock[0] += 20  # jeder Aufruf „dauert“ 20 s
+            return Mock(status_code=200, elapsed=datetime.timedelta(milliseconds=100))
+
+        with patch('homepage.views.requests.get', side_effect=fake), \
+             patch('homepage.views.time.monotonic', side_effect=lambda: clock[0]):
+            result = measure_scbb_site('neu')
+        self.assertEqual(result['samples'], 2)  # nach 40 s (> 25 s Budget) kein dritter Aufruf
+
     def test_monitor_page_shows_new_site_left_old_right(self):
         from .models import ScbbCheck
         ScbbCheck.objects.create(site='alt', status_code=503, response_time_ms=900)
