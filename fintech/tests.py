@@ -842,3 +842,43 @@ class StalePriceWarningTests(TestCase):
             call_command('update_prices', '--dry-run', stdout=out)
         self.assertIn('VERALTETE KURSE: 1', out.getvalue())
         self.assertIn('US02079K3059', out.getvalue())
+
+
+class UpdatePricesOutlierTests(TransactionTestCase):
+    """Ein einzelner Fehlkurs darf den korrekten Folgekurs nicht 24h sperren.
+
+    Alphabet A, 08.12.2026: 264,84 € → 210,47 € (Fehlkurs, −20,5 %, unter dem 25-%-Limit
+    gespeichert) → 264,84 € wurde als SUSPICIOUS (+25,8 %) verworfen."""
+
+    def _run(self, price):
+        from io import StringIO
+        from unittest import mock
+        from django.core.management import call_command
+        with mock.patch('fintech.management.commands.update_prices.Command._fetch_price',
+                        return_value=Decimal(price)):
+            call_command('update_prices', '--isin', 'US02079K3059', '--percent', '100', stdout=StringIO())
+
+    def _asset(self, *prices):
+        from datetime import timedelta
+        from django.utils import timezone
+        from fintech.models import Asset, Holdings, Price
+        asset = Asset.objects.create(isin='US02079K3059', name='Alphabet A', asset_class='STOCK')
+        now = timezone.now()
+        for i, p in enumerate(prices):
+            Price.objects.create(asset=asset, current_price=Decimal(p),
+                                 timestamp=now - timedelta(hours=len(prices) - i + 2))
+        Holdings.objects.create(asset=asset, quantity=Decimal('1'), average_purchase_price=Decimal('200'))
+        return asset
+
+    def test_price_after_outlier_is_accepted(self):
+        asset = self._asset('264.8412', '210.4717')
+        self._run('264.8412')
+        asset.refresh_from_db()
+        self.assertEqual(asset.current_price, Decimal('264.8412'))
+
+    def test_real_jump_still_needs_confirmation(self):
+        asset = self._asset('264.8412', '264.8412')
+        self._run('180')
+        asset.refresh_from_db()
+        self.assertEqual(asset.current_price, Decimal('264.8412'))
+        self.assertEqual(asset.suspicious_price, Decimal('180'))

@@ -306,7 +306,20 @@ class Command(TrackedCommandMixin, BaseCommand):
                     limit = MAX_CHANGE_PERC.get(asset.asset_class, Decimal("25"))
                     change = abs(price - asset.current_price) / asset.current_price * Decimal("100")
                     if change > limit:
-                        confirmed = await self._check_suspicious_price(asset, price)
+                        # War der LETZTE gespeicherte Kurs der Ausreißer? Dann passt der
+                        # neue Kurs zum vorletzten — übernehmen statt 24h zu sperren
+                        # (Alphabet A, 08.12.2026: 210,47 € Fehlkurs zwischen 264,84 €
+                        # und 264,84 €, korrekter Kurs wurde als SUSPICIOUS verworfen).
+                        before = await self._price_before_current(asset)
+                        if before and abs(price - before) / before * Decimal("100") <= limit:
+                            logger.warning(
+                                f"OUTLIER {asset.isin} — letzter Kurs {asset.current_price:.4f} war ein "
+                                f"Ausreißer; neuer Kurs {price:.4f} passt zum vorherigen ({before:.4f}) "
+                                f"— wird übernommen."
+                            )
+                            confirmed = True
+                        else:
+                            confirmed = await self._check_suspicious_price(asset, price)
                         if not confirmed:
                             msg = (
                                 f"SUSPICIOUS {asset.isin} — "
@@ -331,6 +344,16 @@ class Command(TrackedCommandMixin, BaseCommand):
     def _fetch_price(self, isin: str, asset_class: str, yahoo_symbol: Optional[str] = None) -> Optional[Decimal]:
         pm = ProviderManager()
         return pm.isin2price(isin, asset_class, yahoo_symbol=yahoo_symbol)
+
+    @sync_to_async
+    def _price_before_current(self, asset: Asset) -> Optional[Decimal]:
+        """Vorletzter gespeicherter Kurs (der vor asset.current_price), oder None."""
+        row = (
+            Price.objects.filter(asset=asset)
+            .order_by('-timestamp')
+            .values_list('current_price', flat=True)[1:2]
+        )
+        return next(iter(row), None)
 
     @sync_to_async
     def _mark_attempted(self, asset: Asset, timestamp) -> None:
