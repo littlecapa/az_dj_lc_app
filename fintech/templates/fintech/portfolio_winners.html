@@ -217,5 +217,20 @@
         </div>
 
     </div>
+
+    {% if day_flagged %}
+    <div class="mt-4 small text-muted" id="day-flagged">
+        <div class="label-small mb-1">⚠ Nicht in den Tageswerten</div>
+        {% for r in day_flagged %}
+        <div>
+            {{ r.name }} <span class="entry-isin">{{ r.isin }}</span>:
+            {{ r.day_raw_perc|de_percent:2 }}
+            {% if r.day_problem == "stale" %}gegen Kurs vom {{ r.day_ref_date|date:"d.m.Y" }} (kein aktueller Vortageskurs)
+            {% else %}seit {{ r.day_ref_date|date:"d.m.Y" }} — unplausibel für einen Tag, Kurs prüfen{% endif %}
+            {% if not demo %}<a href="/admin/fintech/price/?q={{ r.isin }}" class="edit-link" title="Kurse ansehen">✏</a>{% endif %}
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
 </div>
 {% endblock %}

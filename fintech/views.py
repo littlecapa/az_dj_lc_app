@@ -31,7 +31,7 @@ from django.core.management import call_command
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.utils import timezone
-from .services import resolve_asset_with_price, refresh_asset_price, report_price_fetch_failures, compute_stock_lookthrough_rows, winner_rows, winner_totals
+from .services import resolve_asset_with_price, refresh_asset_price, report_price_fetch_failures, compute_stock_lookthrough_rows, winner_rows, winner_totals, annotate_day_reference, day_reference_price
 
 import logging
 
@@ -213,28 +213,20 @@ def portfolio_overall(request, demo=False):
     import csv
     from django.http import HttpResponse
 
-    today = timezone.now().date()
-    yesterday_sq = Price.objects.filter(
-        asset=OuterRef('asset_id'),
-        timestamp__date__lt=today,
-    ).order_by('-timestamp').values('current_price')[:1]
-
     holdings = (
         Holdings.objects
         .select_related('asset')
         .filter(category__gte=20, quantity__gt=0)
-        .annotate(yesterday_price=Subquery(
-            yesterday_sq, output_field=DecimalField(max_digits=20, decimal_places=4)
-        ))
         .order_by('asset__name')
     )
+    holdings = annotate_day_reference(holdings)
     holdings = _demo_filter(holdings, demo)
 
     rows = []
     for h in holdings:
         invested   = (h.average_purchase_price or Decimal('0')) * h.quantity
         cur_price  = h.asset.current_price or Decimal('0')
-        yest_price = getattr(h, 'yesterday_price', None) or Decimal('0')
+        yest_price = day_reference_price(h).price or Decimal('0')
         current    = cur_price  * h.quantity
         yesterday  = yest_price * h.quantity
 
@@ -307,9 +299,10 @@ def portfolio_overall(request, demo=False):
     total_inv  = sum(r['invested'] for r in rows)
     total_cur  = sum(r['current']  for r in rows)
     total_yest = sum(r['current'] - r['day_abs'] for r in rows if r['day_abs'] is not None)
+    day_cur    = sum(r['current'] for r in rows if r['day_abs'] is not None)
 
-    day_total_abs = total_cur - total_yest if total_yest else None
-    day_total_pct = (total_cur / total_yest - 1) * 100 if total_yest else None
+    day_total_abs = day_cur - total_yest if total_yest else None
+    day_total_pct = (day_cur / total_yest - 1) * 100 if total_yest else None
 
     return render(request, 'fintech/portfolio_overall.html', {
         'rows':          rows,
@@ -1259,6 +1252,7 @@ def portfolio_winners(request, demo=False):
 
     totals = winner_totals(rows)
     total_inv, total_cur, total_yest = totals['invested'], totals['current'], totals['yesterday']
+    day_cur = totals['day_current']
 
     return render(request, 'fintech/portfolio_winners.html', {
         'day_best':      top(rows, 'day_perc',   reverse=True),
@@ -1270,8 +1264,10 @@ def portfolio_winners(request, demo=False):
         'total_yest':    total_yest,
         'gain_total':    total_cur - total_inv,
         'simple_total':  totals['total_perc'],
-        'day_abs_total': total_cur - total_yest            if total_yest else None,
-        'day_pct_total': (total_cur / total_yest - 1) * 100 if total_yest else None,
+        'day_abs_total': day_cur - total_yest              if total_yest else None,
+        'day_pct_total': (day_cur / total_yest - 1) * 100  if total_yest else None,
+        'day_flagged':   sorted((r for r in rows if r['day_problem']),
+                                key=lambda r: abs(r['day_raw_perc']), reverse=True),
         'demo':          demo,
     })
 
@@ -1325,21 +1321,13 @@ def _fetch_missing_symbols(holdings):
 @staff_required_unless_demo
 def portfolio_performance(request, demo=False):
     """Übersicht: alle neuen Kategorien mit Gesamt- und Tagesperformance."""
-    today = timezone.now().date()
-
-    # Yesterday-Price Subquery
-    yesterday_sq = Price.objects.filter(
-        asset=OuterRef('asset_id'),
-        timestamp__date__lt=today,
-    ).order_by('-timestamp').values('current_price')[:1]
-
     holdings = (
         Holdings.objects
         .select_related('asset')
         .filter(category__gte=20, quantity__gt=0)
-        .annotate(yesterday_price=Subquery(yesterday_sq, output_field=DecimalField(max_digits=20, decimal_places=4)))
         .order_by('category', 'asset__name')
     )
+    holdings = annotate_day_reference(holdings)
     holdings = _demo_filter(holdings, demo)
 
     cat_labels = {v: label for v, label in CategoryClass.choices}
@@ -1355,6 +1343,7 @@ def portfolio_performance(request, demo=False):
                 'total_invested':  Decimal('0'),
                 'total_current':   Decimal('0'),
                 'total_yesterday': Decimal('0'),
+                'total_day_current': Decimal('0'),
             }
         g = groups[cat]
         g['count'] += 1
@@ -1362,22 +1351,26 @@ def portfolio_performance(request, demo=False):
         qty       = h.quantity
         invested  = (h.average_purchase_price or Decimal('0')) * qty
         current   = (h.asset.current_price    or Decimal('0')) * qty
-        yesterday = (h.yesterday_price        or Decimal('0')) * qty
+        yesterday = (day_reference_price(h).price or Decimal('0')) * qty
 
         g['total_invested']  += invested
         g['total_current']   += current
         g['total_yesterday'] += yesterday
+        if yesterday > 0:
+            # Tageswert nur über Positionen mit gültigem Vortageskurs
+            g['total_day_current'] += current
 
     rows = []
     for g in groups.values():
         inv  = g['total_invested']
         cur  = g['total_current']
         yest = g['total_yesterday']
+        dcur = g['total_day_current']
 
         simple   = (cur / inv  - 1) * 100 if inv  > 0 else None
         gain_abs = cur - inv              if inv  > 0 else None
-        day_perc = (cur / yest - 1) * 100 if yest > 0 else None
-        day_abs  = cur - yest             if yest > 0 else None
+        day_perc = (dcur / yest - 1) * 100 if yest > 0 else None
+        day_abs  = dcur - yest             if yest > 0 else None
 
         rows.append({
             'category':        g['category'],
@@ -1397,6 +1390,7 @@ def portfolio_performance(request, demo=False):
     total_inv  = sum(r['total_invested'] for r in rows)
     total_cur  = sum(r['total_current']  for r in rows)
     total_yest = sum(g['total_yesterday'] for g in groups.values())
+    total_day_cur = sum(g['total_day_current'] for g in groups.values())
 
     return render(request, 'fintech/portfolio_performance.html', {
         'rows':          rows,
@@ -1405,8 +1399,8 @@ def portfolio_performance(request, demo=False):
         'total_yest':    total_yest,
         'gain_total':    total_cur - total_inv,
         'simple_total':  (total_cur / total_inv  - 1) * 100 if total_inv  else None,
-        'day_total':     (total_cur / total_yest - 1) * 100 if total_yest else None,
-        'day_abs_total': total_cur - total_yest            if total_yest else None,
+        'day_total':     (total_day_cur / total_yest - 1) * 100 if total_yest else None,
+        'day_abs_total': total_day_cur - total_yest            if total_yest else None,
         'demo':          demo,
     })
 
@@ -1425,19 +1419,13 @@ def portfolio_category_detail(request, category_slug, demo=False):
     prev_slug = _SORTED_SLUGS[idx - 1] if idx > 0 else None
     next_slug = _SORTED_SLUGS[idx + 1] if idx < len(_SORTED_SLUGS) - 1 else None
 
-    today = timezone.now().date()
-    yesterday_sq = Price.objects.filter(
-        asset=OuterRef('asset_id'),
-        timestamp__date__lt=today,
-    ).order_by('-timestamp').values('current_price')[:1]
-
     holdings = (
         Holdings.objects
         .select_related('asset')
         .filter(category=category_id, quantity__gt=0)
-        .annotate(yesterday_price=Subquery(yesterday_sq, output_field=DecimalField(max_digits=20, decimal_places=4)))
         .order_by('asset__name')
     )
+    holdings = annotate_day_reference(holdings)
     holdings = _demo_filter(holdings, demo)
 
     # ── Symbol-Lookup via OpenFIGI für Stocks ohne Symbol ────────────────
@@ -1447,7 +1435,7 @@ def portfolio_category_detail(request, category_slug, demo=False):
     for h in holdings:
         invested   = (h.average_purchase_price or Decimal('0')) * h.quantity
         cur_price  = h.asset.current_price or Decimal('0')
-        yest_price = getattr(h, 'yesterday_price', None) or Decimal('0')
+        yest_price = day_reference_price(h).price or Decimal('0')
         current    = cur_price  * h.quantity
         yesterday  = yest_price * h.quantity
 
@@ -1483,21 +1471,12 @@ def portfolio_category_detail(request, category_slug, demo=False):
     total_inv = sum(r['invested'] for r in rows)
     total_cur = sum(r['current']  for r in rows)
 
-    total_yest = sum(r['day_abs'] + r['current'] if r['day_abs'] is not None else r['current'] for r in rows)
-    # Simpler: sum of yesterday values
-    total_yest = sum((r['yesterday_price'] or Decimal('0')) * 1 for r in rows)
-    # Actually recompute properly
-    total_yest = Decimal('0')
-    for r in rows:
-        yp = r['yesterday_price']
-        if yp:
-            # yesterday_price is price per share, multiply by qty
-            pass  # already computed as 'current - day_abs'
-        if r['day_abs'] is not None:
-            total_yest += r['current'] - r['day_abs']
+    # Tageswert nur über Positionen mit gültigem Vortageskurs (day_abs gesetzt)
+    total_yest = sum((r['current'] - r['day_abs'] for r in rows if r['day_abs'] is not None), Decimal('0'))
+    day_cur    = sum((r['current'] for r in rows if r['day_abs'] is not None), Decimal('0'))
 
-    day_total_abs = total_cur - total_yest if total_yest else None
-    day_total_pct = (total_cur / total_yest - 1) * 100 if total_yest else None
+    day_total_abs = day_cur - total_yest if total_yest else None
+    day_total_pct = (day_cur / total_yest - 1) * 100 if total_yest else None
 
     return render(request, 'fintech/portfolio_category_detail.html', {
         'label':         label,

@@ -667,3 +667,83 @@ class MoreTriggerTests(TestCase):
         with mock.patch('fintech.management.commands.update_week52.fetch_week52_eur', side_effect=fetch):
             data = self._post('update_week52', 20)  # 20 % von 5 Assets → 1, nur der fällige broken
         self.assertEqual((data['due'], data['selected']), (1, 1))
+
+
+class WinnerDayChangeTests(TestCase):
+    """Tageswerte auf /fintech/winner/: nur gegen einen aktuellen, plausiblen Vortageskurs.
+
+    Anlass: Alphabet A stand am 08.12.2026 mit −20,53 % in „📉 Day“, weil der letzte
+    gespeicherte Kurs vor heute vom Mai 2026 war (334,85 € → 266,10 €)."""
+
+    def setUp(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from fintech.models import Asset, Holdings, Price
+        now = timezone.now()
+
+        def position(isin, name, asset_class, prices, qty='10', avg='200'):
+            asset = Asset.objects.create(isin=isin, name=name, asset_class=asset_class)
+            for days_ago, price in prices:
+                Price.objects.create(asset=asset, current_price=Decimal(price),
+                                     timestamp=now - timedelta(days=days_ago))
+            Holdings.objects.create(asset=asset, quantity=Decimal(qty),
+                                    average_purchase_price=Decimal(avg), category=20)
+
+        # Letzter Kurs vor heute ist 194 Tage alt
+        position('US02079K3059', 'Alphabet A', 'STOCK', [(194, '334.85'), (0, '266.10')], avg='219.74')
+        # Normaler Tag: +1 %
+        position('DE0007164600', 'SAP', 'STOCK', [(1, '100'), (0, '101')])
+        # Kursfehler: −40 % gegen gestern
+        position('DE0005140008', 'Deutsche Bank', 'STOCK', [(1, '20'), (0, '12')])
+
+    def _rows(self):
+        from fintech.services import winner_rows
+        return {r['isin']: r for r in winner_rows()}
+
+    def test_stale_reference_is_not_a_day_change(self):
+        r = self._rows()['US02079K3059']
+        self.assertIsNone(r['day_perc'])
+        self.assertIsNone(r['yesterday'])
+        self.assertEqual(r['day_problem'], 'stale')
+        self.assertAlmostEqual(float(r['day_raw_perc']), -20.53, places=2)
+        self.assertAlmostEqual(float(r['total_perc']), 21.10, places=1)
+
+    def test_normal_and_implausible_day_change(self):
+        rows = self._rows()
+        self.assertEqual(rows['DE0007164600']['day_perc'], Decimal('1'))
+        self.assertIsNone(rows['DE0007164600']['day_problem'])
+        self.assertIsNone(rows['DE0005140008']['day_perc'])
+        self.assertEqual(rows['DE0005140008']['day_problem'], 'implausible')
+
+    def test_day_totals_only_count_valid_positions(self):
+        from fintech.services import winner_rows, winner_totals
+        t = winner_totals(winner_rows())
+        self.assertEqual(t['yesterday'], Decimal('1000'))
+        self.assertEqual(t['day_current'], Decimal('1010'))
+
+    def test_page_lists_flagged_positions_outside_day_columns(self):
+        self.client.force_login(User.objects.create_superuser('littlecapa', password='pw'))
+        r = self.client.get('/fintech/winner/')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([x['isin'] for x in r.context['day_worst']], ['DE0007164600'])
+        self.assertEqual(r.context['day_abs_total'], Decimal('10'))
+        self.assertEqual({x['isin'] for x in r.context['day_flagged']}, {'US02079K3059', 'DE0005140008'})
+        self.assertContains(r, 'kein aktueller Vortageskurs')
+
+    def test_other_portfolio_pages_use_same_reference(self):
+        self.client.force_login(User.objects.create_superuser('littlecapa', password='pw'))
+        r = self.client.get('/fintech/overall/')
+        rows = {x['isin']: x for x in r.context['rows']}
+        self.assertIsNone(rows['US02079K3059']['day_perc'])
+        self.assertEqual(rows['DE0007164600']['day_perc'], Decimal('1'))
+        self.assertEqual(r.context['day_total_abs'], Decimal('10'))
+        r = self.client.get('/fintech/portfolio/')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.context['day_abs_total'], Decimal('10'))
+
+    def test_category_page_day_total(self):
+        self.client.force_login(User.objects.create_superuser('littlecapa', password='pw'))
+        from fintech.views import _ID_TO_SLUG
+        r = self.client.get(f'/fintech/portfolio/{_ID_TO_SLUG[20]}/')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.context['day_total_abs'], Decimal('10'))

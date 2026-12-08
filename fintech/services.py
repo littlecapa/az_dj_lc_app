@@ -397,36 +397,103 @@ def get_news_target_rows(min_value: Decimal) -> list[dict]:
 # Winners & Losers / Portfolio-Tageswerte
 # ---------------------------------------------------------------------------
 
+# Tagesveränderung je Position = aktueller Kurs gegen den letzten gespeicherten
+# Kurs VOR heute. Wurde ein Asset länger nicht aktualisiert (Abruf blockiert,
+# Kurs als "suspicious" verworfen, ...), ist dieser Referenzkurs Wochen oder
+# Monate alt — die Differenz ist dann keine Tages-, sondern eine
+# Mehrmonats-Veränderung (Alphabet A am 08.12.2026: Referenz vom Mai, −20,5 %).
+# Referenzkurse älter als DAY_REF_MAX_AGE (Wochenende + Feiertag) gelten daher
+# nicht als Vortageskurs.
+DAY_REF_MAX_AGE_DAYS = 4
+
+# Plausibilitätsgrenze für eine echte Tagesveränderung (in %, absolut). Stärkere
+# Bewegungen werden nicht in Tages-Ranglisten und -Summen gezählt, sondern
+# gesondert als "unplausibel" angezeigt (Kursfehler, Split, falsche Börse).
+DAY_PLAUSIBLE_PERC: dict[str, Decimal] = {
+    AssetClass.ETF:        Decimal("8"),
+    AssetClass.ETC:        Decimal("10"),
+    AssetClass.FOND:       Decimal("8"),
+    AssetClass.STOCK:      Decimal("15"),
+    AssetClass.DERIVATIVE: Decimal("40"),
+    AssetClass.CRYPTO:     Decimal("30"),
+}
+DAY_PLAUSIBLE_PERC_DEFAULT = Decimal("15")
+
+DAY_PROBLEM_STALE = 'stale'
+DAY_PROBLEM_IMPLAUSIBLE = 'implausible'
+
+
+def annotate_day_reference(holdings_qs):
+    """Annotiert Holdings mit dem letzten Kurs vor heute (yesterday_price) und
+    dessen Zeitstempel (yesterday_ts) — Basis für day_reference_price()."""
+    from django.db.models import DateTimeField, DecimalField, OuterRef, Subquery
+
+    today = timezone.localdate()
+    ref = Price.objects.filter(
+        asset=OuterRef('asset_id'),
+        timestamp__date__lt=today,
+    ).order_by('-timestamp')
+    return holdings_qs.annotate(
+        yesterday_price=Subquery(
+            ref.values('current_price')[:1], output_field=DecimalField(max_digits=20, decimal_places=4)
+        ),
+        yesterday_ts=Subquery(ref.values('timestamp')[:1], output_field=DateTimeField()),
+    )
+
+
+class DayReference(NamedTuple):
+    price: Optional[Decimal]       # verwendbarer Vortageskurs oder None
+    problem: Optional[str]         # None | DAY_PROBLEM_STALE | DAY_PROBLEM_IMPLAUSIBLE
+    raw_perc: Optional[Decimal]    # ungeprüfte Veränderung zum Referenzkurs in %
+    ref_date: Optional[object]     # Datum des Referenzkurses
+
+
+def day_reference_price(h) -> DayReference:
+    """Prüft den Referenzkurs einer mit annotate_day_reference() geladenen
+    Holding. Liefert price=None, wenn es keinen gibt, er zu alt ist oder die
+    Veränderung die Plausibilitätsgrenze der Asset-Klasse überschreitet."""
+    yest = getattr(h, 'yesterday_price', None)
+    ts   = getattr(h, 'yesterday_ts', None)
+    cur  = h.asset.current_price
+    if not yest or not cur:
+        return DayReference(None, None, None, None)
+
+    raw_perc = (cur / yest - 1) * 100
+    ref_date = timezone.localdate(ts) if ts else None
+    if ref_date is None or (timezone.localdate() - ref_date).days > DAY_REF_MAX_AGE_DAYS:
+        return DayReference(None, DAY_PROBLEM_STALE, raw_perc, ref_date)
+
+    limit = DAY_PLAUSIBLE_PERC.get(h.asset.asset_class, DAY_PLAUSIBLE_PERC_DEFAULT)
+    if abs(raw_perc) > limit:
+        return DayReference(None, DAY_PROBLEM_IMPLAUSIBLE, raw_perc, ref_date)
+
+    return DayReference(yest, None, raw_perc, ref_date)
+
+
 def winner_rows(demo: bool = False) -> list:
     """
     Eine Zeile je gehaltener Position (Kategorie >= 20, quantity > 0) mit
     investiertem, aktuellem und gestrigem Wert sowie Gesamt-/Tages-Performance.
     Grundlage für /fintech/winner/ und die Tageswerte (PortfolioSnapshot).
+
+    day_perc/yesterday sind None, wenn der Referenzkurs fehlt, veraltet oder
+    unplausibel ist (siehe day_reference_price); day_problem/day_raw_perc
+    sagen dann, warum.
     """
-    from django.db.models import DecimalField, OuterRef, Subquery
-
-    today = timezone.now().date()
-    yesterday_sq = Price.objects.filter(
-        asset=OuterRef('asset_id'),
-        timestamp__date__lt=today,
-    ).order_by('-timestamp').values('current_price')[:1]
-
-    holdings = (
+    holdings = annotate_day_reference(
         Holdings.objects
         .select_related('asset')
         .filter(category__gte=20, quantity__gt=0)
-        .annotate(yesterday_price=Subquery(
-            yesterday_sq, output_field=DecimalField(max_digits=20, decimal_places=4)
-        ))
     )
     if demo:
         holdings = holdings.filter(demo=True)
 
     rows = []
     for h in holdings:
+        ref        = day_reference_price(h)
         invested   = (h.average_purchase_price or Decimal('0')) * h.quantity
         cur_price  = h.asset.current_price or Decimal('0')
-        yest_price = getattr(h, 'yesterday_price', None) or Decimal('0')
+        yest_price = ref.price or Decimal('0')
         current    = cur_price  * h.quantity
         yesterday  = yest_price * h.quantity
 
@@ -434,31 +501,41 @@ def winner_rows(demo: bool = False) -> list:
         day_perc   = (current / yesterday - 1) * 100 if yesterday > 0 else None
 
         rows.append({
-            'name':        h.asset.name,
-            'isin':        h.asset.isin,
-            'symbol':      h.asset.symbol or '',
-            'logo':        h.asset.logo   or '',
-            'asset_class': h.asset.asset_class,
-            'holdings_id': h.pk,
-            'total_perc':  total_perc,
-            'day_perc':    day_perc,
-            'invested':    invested  if invested  > 0 else None,
-            'current':     current   if cur_price > 0 else None,
-            'yesterday':   yesterday if yest_price > 0 else None,
+            'name':         h.asset.name,
+            'isin':         h.asset.isin,
+            'symbol':       h.asset.symbol or '',
+            'logo':         h.asset.logo   or '',
+            'asset_class':  h.asset.asset_class,
+            'holdings_id':  h.pk,
+            'total_perc':   total_perc,
+            'day_perc':     day_perc,
+            'day_problem':  ref.problem,
+            'day_raw_perc': ref.raw_perc,
+            'day_ref_date': ref.ref_date,
+            'invested':     invested  if invested  > 0 else None,
+            'current':      current   if cur_price > 0 else None,
+            'yesterday':    yesterday if yesterday > 0 else None,
         })
     return rows
 
 
 def winner_totals(rows: list) -> dict:
-    """Summen Investiert / Aktuell / Gestern und Gesamt-% wie auf /fintech/winner/."""
-    invested  = sum((r['invested']  for r in rows if r['invested']  is not None), Decimal('0'))
-    current   = sum((r['current']   for r in rows if r['current']   is not None), Decimal('0'))
-    yesterday = sum((r['yesterday'] for r in rows if r['yesterday'] is not None), Decimal('0'))
+    """Summen Investiert / Aktuell / Gestern und Gesamt-% wie auf /fintech/winner/.
+
+    day_current enthält nur Positionen mit gültigem Vortageskurs, damit
+    day_current - yesterday nur echte Tagesveränderungen summiert (neue,
+    veraltete oder unplausible Positionen zählen nicht als Tagesgewinn)."""
+    invested    = sum((r['invested']  for r in rows if r['invested']  is not None), Decimal('0'))
+    current     = sum((r['current']   for r in rows if r['current']   is not None), Decimal('0'))
+    yesterday   = sum((r['yesterday'] for r in rows if r['yesterday'] is not None), Decimal('0'))
+    day_current = sum((r['current']   for r in rows
+                       if r['yesterday'] is not None and r['current'] is not None), Decimal('0'))
     return {
-        'invested':   invested,
-        'current':    current,
-        'yesterday':  yesterday,
-        'total_perc': (current / invested - 1) * 100 if invested else None,
+        'invested':    invested,
+        'current':     current,
+        'yesterday':   yesterday,
+        'day_current': day_current,
+        'total_perc':  (current / invested - 1) * 100 if invested else None,
     }
 
 
