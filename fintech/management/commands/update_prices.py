@@ -38,7 +38,7 @@ from fintech.models import Asset, Price
 from tasks.runner import TrackedCommandMixin
 from fintech.models_helper.asset_class import AssetClass
 from fintech.apis.services.provider_manager import ProviderManager
-from fintech.services import flag_price_fetch_failure, clear_price_fetch_failure, report_price_fetch_failures, save_portfolio_snapshot
+from fintech.services import flag_price_fetch_failure, clear_price_fetch_failure, report_price_fetch_failures, save_portfolio_snapshot, stale_held_assets
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +127,28 @@ class Command(TrackedCommandMixin, BaseCommand):
         async_to_sync(self.handle_async)(*args, **options)
         if not options["dry_run"]:
             self._save_portfolio_snapshot()
+        self._warn_stale_prices()
+
+    def _warn_stale_prices(self):
+        """Eine WARNING-Zeile je Lauf, wenn gehaltene Assets seit mehr als
+        DAY_REF_MAX_AGE_DAYS keinen neuen Kurs bekommen haben (blockiert, als
+        suspicious verworfen, Quelle tot) — sonst fällt das erst auf, wenn
+        /fintech/winner/ eine Mehrmonats-Bewegung als Tageswert zeigt."""
+        try:
+            stale = stale_held_assets()
+        except Exception:
+            logger.exception("Prüfung auf veraltete Kurse fehlgeschlagen")
+            return
+        if not stale:
+            return
+        listing = ", ".join(
+            f"{a.isin} ({a.current_price_timestamp:%d.%m.%Y})" if a.current_price_timestamp else f"{a.isin} (nie)"
+            for a in stale[:20]
+        )
+        more = f" … und {len(stale) - 20} weitere" if len(stale) > 20 else ""
+        msg = f"VERALTETE KURSE: {len(stale)} gehaltene(s) Asset(s) ohne Kurs seit > 4 Tagen: {listing}{more}"
+        logger.warning(msg)
+        self.stdout.write(self.style.WARNING(msg))
 
     def _save_portfolio_snapshot(self):
         """Tageswert (Investiert / Aktuell / Gesamt %) für /fintech/history/ sichern;

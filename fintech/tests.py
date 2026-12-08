@@ -747,3 +747,98 @@ class WinnerDayChangeTests(TestCase):
         r = self.client.get(f'/fintech/portfolio/{_ID_TO_SLUG[20]}/')
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.context['day_total_abs'], Decimal('10'))
+
+
+class ComdirectCurrencyTests(TestCase):
+    """Comdirect-Seiten zeigen bei US-Aktien den Nasdaq/NYSE-Kurs in USD — die
+    52W-Werte dürfen dann nicht als EUR gespeichert werden (Alphabet A: 287,75 USD)."""
+
+    @staticmethod
+    def _page(price, desc, currency_attr=True):
+        cur = '<meta itemprop="priceCurrency" content="USD">' if currency_attr else ''
+        return (
+            f'<meta itemprop="description" content="{desc}">'
+            f'<span itemprop="price" content="{price}"></span>{cur}'
+            '<th class="x">52W Hoch</th><td class="y">408,61</td>'
+            '<th class="x">52W Tief</th><td class="y">262,73</td>'
+        )
+
+    def test_week52_currency_from_schema_org(self):
+        from fintech.apis.services.comdirect_finance import _extract_week52
+        d = _extract_week52(self._page('287.75', 'Alphabet A, Nasdaq, Kurs: 287,75 USD'))
+        self.assertEqual(d['currency'], 'USD')
+        self.assertEqual(d['high'], '408.61')
+
+    def test_week52_currency_from_description(self):
+        from fintech.apis.services.comdirect_finance import _extract_week52
+        d = _extract_week52(self._page(
+            '287.75', 'Alphabet A, Nasdaq, Kurs: 287,75 USD, Xetra, Kurs: 266,10 EUR', currency_attr=False))
+        self.assertEqual(d['currency'], 'USD')
+
+    def test_week52_xetra_fallback_is_eur(self):
+        from fintech.apis.services.comdirect_finance import _extract_week52
+        html = ('<meta itemprop="description" content="SAP, Xetra, Kurs: 1.189,32 EUR">'
+                '<th>52W Hoch</th><td>1.219,65</td><th>52W Tief</th><td>127,50</td>')
+        d = _extract_week52(html)
+        self.assertEqual((d['currency'], d['high'], d['current']), ('EUR', '1219.65', '1189.32'))
+
+    def test_week52_unknown_currency_returns_nothing(self):
+        from fintech.apis.services.comdirect_finance import _extract_week52
+        html = ('<span itemprop="price" content="287.75"></span>'
+                '<th>52W Hoch</th><td>408,61</td><th>52W Tief</th><td>262,73</td>')
+        self.assertIsNone(_extract_week52(html))
+
+    def test_week52_stored_in_eur(self):
+        from unittest import mock
+        from fintech.models import Asset
+        from fintech.management.commands.update_week52 import fetch_week52_eur
+        Asset.objects.create(isin='US02079K3059', name='Alphabet A', asset_class='STOCK')
+        with mock.patch('fintech.apis.services.yahoo_finance.YahooFinanceRequest.isin2week52',
+                        side_effect=Exception('no result')), \
+             mock.patch('fintech.apis.services.comdirect_finance.ComdirectFinanceRequest._try_url',
+                        return_value={'high': '408.61', 'low': '262.73', 'currency': 'USD', 'current': '287.75'}), \
+             mock.patch('fintech.apis.services.exchange_rate_proxy.CurrencyProxy.get_rate',
+                        return_value=Decimal('1.0855')):
+            high, low, provider = fetch_week52_eur('US02079K3059')
+        self.assertEqual(provider, 'comdirect')
+        self.assertEqual(high, Decimal('376.4256'))
+
+    def test_price_with_thousands_separator(self):
+        from bs4 import BeautifulSoup
+        from fintech.apis.services.comdirect import ComdirectRequest
+        soup = BeautifulSoup('<meta itemprop="description" content="Rheinmetall, Xetra, Kurs: 1.734,50 EUR">',
+                             'html.parser')
+        req = ComdirectRequest.__new__(ComdirectRequest)
+        self.assertEqual(req._extract_price(soup, 'DE0007030009'), ('1.734,50', 'EUR'))
+
+
+class StalePriceWarningTests(TestCase):
+    """update_prices warnt, wenn gehaltene Assets tagelang keinen neuen Kurs bekommen."""
+
+    def test_stale_held_assets_and_warning(self):
+        from datetime import timedelta
+        from io import StringIO
+        from unittest import mock
+        from django.core.management import call_command
+        from django.utils import timezone
+        from fintech.models import Asset, Holdings
+        from fintech.services import stale_held_assets
+
+        now = timezone.now()
+        old = Asset.objects.create(isin='US02079K3059', name='Alphabet A', current_price=Decimal('334.85'),
+                                   current_price_timestamp=now - timedelta(days=194))
+        fresh = Asset.objects.create(isin='DE0007164600', name='SAP', current_price=Decimal('100'),
+                                     current_price_timestamp=now - timedelta(hours=2))
+        unheld = Asset.objects.create(isin='DE0005140008', name='DB', current_price=Decimal('20'),
+                                      current_price_timestamp=now - timedelta(days=30))
+        for a, q in ((old, '1'), (fresh, '1'), (unheld, '0')):
+            Holdings.objects.create(asset=a, quantity=Decimal(q), average_purchase_price=Decimal('1'), category=20)
+
+        self.assertEqual([a.isin for a in stale_held_assets()], ['US02079K3059'])
+
+        out = StringIO()
+        with mock.patch('fintech.management.commands.update_prices.Command._get_assets_to_update',
+                        new=mock.AsyncMock(return_value=[])):
+            call_command('update_prices', '--dry-run', stdout=out)
+        self.assertIn('VERALTETE KURSE: 1', out.getvalue())
+        self.assertIn('US02079K3059', out.getvalue())

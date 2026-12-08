@@ -470,6 +470,22 @@ def day_reference_price(h) -> DayReference:
     return DayReference(yest, None, raw_perc, ref_date)
 
 
+def stale_held_assets(max_age_days: int = DAY_REF_MAX_AGE_DAYS) -> list:
+    """Gehaltene Assets (quantity > 0), deren aktueller Kurs älter als
+    *max_age_days* ist oder fehlt — Frühwarnung, bevor die Tageswerte kippen
+    (Alphabet A stand so monatelang still)."""
+    from django.db.models import Q
+
+    cutoff = timezone.now() - timedelta(days=max_age_days)
+    return list(
+        Asset.objects
+        .filter(holdings__quantity__gt=0)
+        .filter(Q(current_price_timestamp__lt=cutoff) | Q(current_price_timestamp__isnull=True))
+        .distinct()
+        .order_by('current_price_timestamp')
+    )
+
+
 def winner_rows(demo: bool = False) -> list:
     """
     Eine Zeile je gehaltener Position (Kategorie >= 20, quantity > 0) mit

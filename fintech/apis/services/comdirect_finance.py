@@ -12,7 +12,11 @@ Funktionsweise
 
 Besonderheiten
 --------------
-- Liefert EUR-Preise (Xetra/Börse Frankfurt) → kein Currency-Mismatch
+- Währung folgt der Börse, die Comdirect als Standard zeigt — bei US-Aktien
+  oft Nasdaq/NYSE in USD (Alphabet A: 287,75 USD wurde früher als EUR
+  gespeichert). Die Währung wird deshalb aus der Seite gelesen
+  (_detect_currency); ist sie nicht erkennbar, gibt es keine Daten statt
+  falscher Daten.
 - Nur für Aktien verfügbar (Fonds zeigen kein 52W-Range auf Comdirect)
 - Kein API-Key, kein OAuth — nur HTML-Scraping
 - User-Agent: Browser-ähnlich setzen (sonst 403)
@@ -55,6 +59,51 @@ def _parse_de_number(text: str):
         return None
 
 
+_PRICE_CURRENCY_RES = (
+    re.compile(r'itemprop="priceCurrency"\s+content="([A-Za-z]{3})"'),
+    re.compile(r'content="([A-Za-z]{3})"\s+itemprop="priceCurrency"'),
+)
+_DESC_RE = re.compile(r'<meta[^>]*itemprop="description"[^>]*content="([^"]*)"|'
+                      r'<meta[^>]*content="([^"]*)"[^>]*itemprop="description"')
+
+
+def _description_quotes(html: str) -> list:
+    """[(kurs_float, waehrung), ...] aus "…, Kurs: 287,75 USD, …" in der Meta-Beschreibung."""
+    from ...models_helper.currency_class import CurrencyClass
+
+    m = _DESC_RE.search(html)
+    content = (m.group(1) or m.group(2)) if m else ""
+    pattern = re.compile(
+        r"Kurs:\s*(\d{1,3}(?:\.\d{3})+,\d+|\d+,\d+)\s*" + CurrencyClass.get_currency_pattern()
+    )
+    return [(_parse_de_number(k), cur) for k, cur in pattern.findall(content)]
+
+
+def _detect_currency(html: str, current, current_from_xetra: bool):
+    """Währung der Kursanzeige (und damit der 52W-Tabelle), oder None.
+
+    Reihenfolge: Schema.org priceCurrency → Kurs in der Meta-Beschreibung, der
+    dem angezeigten Kurs entspricht → einzige Währung der Meta-Beschreibung →
+    EUR, wenn der Kurs aus der Xetra-Zeile stammt."""
+    for rx in _PRICE_CURRENCY_RES:
+        m = rx.search(html)
+        if m:
+            return m.group(1)
+
+    quotes = _description_quotes(html)
+    if current is not None:
+        for value, cur in quotes:
+            if value is not None and abs(value - current) <= max(0.005, abs(current) * 1e-4):
+                return cur
+    currencies = {cur for _, cur in quotes}
+    if len(currencies) == 1:
+        return currencies.pop()
+
+    if current_from_xetra:
+        return "EUR"
+    return None
+
+
 def _extract_week52(html: str) :
     """
     Extrahiert 52W-Hoch, 52W-Tief und aktuellen Kurs aus Comdirect-HTML.
@@ -93,16 +142,25 @@ def _extract_week52(html: str) :
             pass
 
     # Fallback: Xetra-Kurs aus Beschreibungs-Meta
+    current_from_xetra = False
     if current is None:
         m_xetra = re.search(r"Xetra,\s*Kurs:\s*([\d.,]+)\s*EUR", html)
         if m_xetra:
             current = _parse_de_number(m_xetra.group(1))
+            current_from_xetra = current is not None
 
-    logger.info(f"Comdirect 52W: H={high} L={low} cur={current} EUR")
+    currency = _detect_currency(html, current, current_from_xetra)
+    if currency is None:
+        logger.warning(
+            f"Comdirect 52W: Währung nicht erkennbar (H={high} L={low} cur={current}) — verworfen"
+        )
+        return None
+
+    logger.info(f"Comdirect 52W: H={high} L={low} cur={current} {currency}")
     return {
         "high":     str(high),
         "low":      str(low),
-        "currency": "EUR",
+        "currency": currency,
         "current":  str(current) if current is not None else None,
     }
 
@@ -115,7 +173,8 @@ class ComdirectFinanceRequest:
 
     def isin2week52(self, isin: str) -> dict:
         """
-        Gibt {"high", "low", "currency": "EUR", "current"} zurück.
+        Gibt {"high", "low", "currency", "current"} zurück (Währung der
+        Comdirect-Standardbörse, z.B. USD — Aufrufer rechnen mit to_eur um).
 
         Raises KeyNotFoundWarning wenn die ISIN nicht gefunden wird oder
         Comdirect keine 52W-Daten für dieses Instrument anzeigt (z.B. Fonds).

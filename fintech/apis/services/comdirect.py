@@ -50,7 +50,8 @@ class ComdirectRequest(StockRequest):
     def _extract_price(self, soup, isin: str) -> tuple[str, str]:
         currency_pattern = CurrencyClass.get_currency_pattern()
         price_pattern = (
-            r"Kurs:\s*(?P<Kurs>\d{1,5},\d{1,4})\s*"
+            # Tausenderpunkte erlaubt (z.B. "1.734,50 EUR", "3.456,00 JPY") — string2dec entfernt sie
+            r"Kurs:\s*(?P<Kurs>\d{1,3}(?:\.\d{3})+,\d{1,4}|\d{1,5},\d{1,4})\s*"
             rf"(?P<Waehrung>{currency_pattern}),?"
         )
 
