@@ -1,0 +1,1 @@
+<span class="badge {% if entry.status == 'ok' %}bg-success{% elif entry.status == 'partial' %}bg-warning text-dark{% else %}bg-danger{% endif %}">{{ entry.get_status_display }}</span>

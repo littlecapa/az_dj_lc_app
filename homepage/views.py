@@ -578,6 +578,30 @@ def api_overview(request):
             ],
         },
         {
+            "group": "Cowork (Write)",
+            "color": "success",
+            "items": [
+                {
+                    "method": "POST",
+                    "path": "/cowork/api/checks",
+                    "auth": "Bearer COWORK_API_KEY",
+                    "desc": 'Connector-Prüfungen melden, Fehler gehen per Telegram raus. Body: {"connector": "Gmail", "status": "ok|error", "info": "..."} oder {"checks": [...]}.',
+                },
+                {
+                    "method": "POST",
+                    "path": "/cowork/api/worklog",
+                    "auth": "Bearer COWORK_API_KEY",
+                    "desc": 'Arbeitsprotokoll schreiben. Body: {"title": "...", "status": "ok|partial|error", "info": "..."} oder {"entries": [...]}.',
+                },
+                {
+                    "method": "POST",
+                    "path": "/cowork/mcp",
+                    "auth": "Bearer COWORK_API_KEY",
+                    "desc": "MCP-Server mit denselben Meldungen als Tools (log_connector_checks, log_work).",
+                },
+            ],
+        },
+        {
             "group": "Homepage – Verwaltung",
             "color": "warning",
             "items": [

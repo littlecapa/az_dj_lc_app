@@ -1,0 +1,74 @@
+{% extends "homepage/base_home.html" %}
+{% load tz %}
+
+{% block title %}Cowork{% endblock %}
+
+{% block content %}
+<div class="container my-4">
+  <h2>Cowork</h2>
+  <p class="text-muted small">Meldungen von Claude Cowork. Fehlgeschlagene Prüfungen gehen per Telegram raus. Zeiten in Ortszeit Berlin.</p>
+  {% timezone "Europe/Berlin" %}
+
+  <h4 class="mt-4">Connectoren: letzter Stand</h4>
+  <div class="table-responsive">
+  <table class="table table-sm align-middle">
+    <thead><tr><th>Ergebnis</th><th>Connector</th><th>Geprüft</th><th>Info</th></tr></thead>
+    <tbody>
+    {% for c in latest %}
+      <tr>
+        <td>{% include "cowork/_status.html" with entry=c %}</td>
+        <td>{{ c.connector }}</td>
+        <td class="text-nowrap">{{ c.checked_at|date:"d.m.Y H:i" }}</td>
+        <td class="small">{{ c.info|truncatechars:200 }}</td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="4" class="text-muted">Keine Prüfung in den letzten 30 Tagen.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+
+  <h4 class="mt-4">Arbeitsprotokoll</h4>
+  <div class="table-responsive">
+  <table class="table table-sm align-middle">
+    <thead><tr><th>Wann</th><th>Was</th><th>Ergebnis</th><th>Info</th></tr></thead>
+    <tbody>
+    {% for w in work %}
+      <tr>
+        <td class="text-nowrap">{{ w.logged_at|date:"d.m.Y H:i" }}</td>
+        <td>{{ w.title }}</td>
+        <td>{% include "cowork/_status.html" with entry=w %}</td>
+        <td class="small">{{ w.info|truncatechars:300 }}</td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="4" class="text-muted">Noch nichts protokolliert.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+
+  <h4 class="mt-4">Prüfprotokoll</h4>
+  <div class="table-responsive">
+  <table class="table table-sm align-middle">
+    <thead><tr><th>Wann</th><th>Was</th><th>Ergebnis</th><th>Info</th><th>Telegram</th></tr></thead>
+    <tbody>
+    {% for c in checks %}
+      <tr>
+        <td class="text-nowrap">{{ c.checked_at|date:"d.m.Y H:i" }}</td>
+        <td>{{ c.connector }}</td>
+        <td>{% include "cowork/_status.html" with entry=c %}</td>
+        <td class="small">{{ c.info|truncatechars:300 }}</td>
+        <td>{% if c.status == 'error' %}{% if c.alert_sent %}gesendet{% else %}<span class="text-danger">nicht gesendet</span>{% endif %}{% else %}–{% endif %}</td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="5" class="text-muted">Noch keine Prüfungen protokolliert.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endtimezone %}
+  <p class="text-muted small">Angezeigt werden je Protokoll die letzten {{ rows }} Einträge, alle stehen im Admin:</p>
+  <a href="{% url 'admin:cowork_connectorcheck_changelist' %}" class="btn btn-sm btn-outline-secondary">Prüfungen im Admin</a>
+  <a href="{% url 'admin:cowork_worklog_changelist' %}" class="btn btn-sm btn-outline-secondary">Arbeitsprotokoll im Admin</a>
+</div>
+{% endblock %}

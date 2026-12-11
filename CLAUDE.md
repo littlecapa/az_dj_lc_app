@@ -91,6 +91,12 @@
   `TaskRun` — Dry-Run/Teilläufe (`untracked_options`) nicht; hängende Läufe > 30 Min gelten als Timeout.
   Claude-Tasks (cowork/cloud) melden ihre Läufe selbst per MCP `log_task_run`.
   Übersicht `/tasks/` (nur Staff): rot = letzter Lauf fehlgeschlagen oder überfällig (Intervall + 25 %, nur `run_days`).
+- Cowork: App `cowork`, Übersicht `/cowork/` (nur Superuser). Claude Cowork meldet Connector-Prüfungen (`ConnectorCheck`,
+  ok/error) und die tägliche Arbeit (`WorkLog`, ok/partial/error) per REST (`POST /cowork/api/checks`,
+  `POST /cowork/api/worklog`) oder MCP (`POST /cowork/mcp`, Tools `log_connector_checks`/`log_work`). Logik gemeinsam in
+  `cowork/services.py`. Auth nur `Authorization: Bearer <COWORK_API_KEY>` (Azure-App-Setting, nie ins Repo); der Key
+  kann nur melden, nichts lesen. Fehlgeschlagene Prüfungen eines Aufrufs gehen als eine Telegram-Nachricht raus
+  (Trigger `cowork_connector_check`), das Arbeitsprotokoll löst keine Meldung aus.
 - Jugendschach: `/jugendschach/` und `/jugendschach/training/` leiten seit 30.11.2026 per 302 auf die Jugend- bzw.
   Trainingsseite der neuen Vereins-Homepage weiter (`NEUE_JUGENDSEITE`/`NEUE_TRAININGSSEITE` in
   `homepage/jugendschach.py`, nach dem Domain-Umzug anpassen). Die frühere Übergangsseite (Templates und Daten unten)

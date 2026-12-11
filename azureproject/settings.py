@@ -145,6 +145,10 @@ MCP_WRITE_API_KEY = os.getenv('MCP_WRITE_API_KEY')  # nur für Schreib-MCP-Endpu
 # dort nicht. Nur als Azure-App-Setting/Umgebungsvariable, nie ins Repo. Leer → Endpunkt lehnt alles ab.
 TRIGGER_API_KEY = os.getenv('TRIGGER_API_KEY')
 
+# Bearer-Token für die Meldungen von Claude Cowork (/cowork/api/… und /cowork/mcp). Öffnet NUR diese Endpunkte
+# (nur schreiben, nichts lesen). Nur als Azure-App-Setting, nie ins Repo. Leer → alles wird abgelehnt.
+COWORK_API_KEY = os.getenv('COWORK_API_KEY')
+
 
 ALLOWED_HOSTS = ['192.168.178.139', 'localhost', '127.0.0.1', 'macmini', '*']
 
@@ -175,6 +179,7 @@ INSTALLED_APPS = [
     'events',  # leer, nur Migrationshistorie (Modelle sind nach leisure umgezogen)
     'leisure',
     'tasks',
+    'cowork',
     'turnieranmeldung',
     'django.contrib.admin',
     'django.contrib.auth',

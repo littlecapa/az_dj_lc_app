@@ -41,6 +41,7 @@ SECTIONS = [
     ]),
     ('⚙️ System', [
         ('tasks:list', '⏱', 'Tasks', 'Alle automatischen Läufe und ihr letzter Status.', 'superuser'),
+        ('cowork:index', '🤝', 'Cowork', 'Connector-Prüfungen und Arbeitsprotokoll von Claude Cowork.', 'superuser'),
         ('core:mcp_index', '🔌', 'MCP-Verbindungen', 'Externe MCP-Provider verbinden.', 'superuser'),
         ('core:jira', '🧩', 'Jira', 'Jira-Tickets.', 'superuser'),
         ('homepage:api-overview', '🧭', 'API-Übersicht', 'Alle API-Endpunkte.', 'superuser'),
