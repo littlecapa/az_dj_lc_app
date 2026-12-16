@@ -882,3 +882,46 @@ class UpdatePricesOutlierTests(TransactionTestCase):
         asset.refresh_from_db()
         self.assertEqual(asset.current_price, Decimal('264.8412'))
         self.assertEqual(asset.suspicious_price, Decimal('180'))
+
+
+class PortfolioImportTests(TestCase):
+    """/fintech/import darf kein Kurs-Update starten (dauert 8-14 Min., die Seite hing dadurch)."""
+
+    CSV = (
+        'date;time;status;reference;description;assetType;type;isin;shares;price;amount;fee;tax;currency\n'
+        '2026-12-16;11:08:23;Executed;1;Mensch und Maschine;Security;Sell;DE0006580806;40;36,35;1.454,00;0,00;0,00;EUR\n'
+    )
+
+    def setUp(self):
+        from unittest import mock
+        from fintech.models import Asset, Holdings
+        asset = Asset.objects.create(isin='DE0006580806', name='Mensch und Maschine')
+        self.holding = Holdings.objects.create(asset=asset, quantity=Decimal('70'),
+                                               average_purchase_price=Decimal('43.91'))
+        self.client.force_login(User.objects.create_superuser('littlecapa', password='pw'))
+        patcher = mock.patch('fintech.views.call_command')
+        self.call_command = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _post(self, **extra):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        r = self.client.post('/fintech/import', {
+            'csv_file': SimpleUploadedFile('verkauf.csv', self.CSV.encode()), **extra}, follow=True)
+        self.assertEqual(r.status_code, 200)
+        self.holding.refresh_from_db()
+        return r
+
+    def test_page_loads_without_price_update(self):
+        self.assertEqual(self.client.get('/fintech/import').status_code, 200)
+        self.call_command.assert_not_called()
+
+    def test_dry_run_changes_nothing(self):
+        self.assertContains(self._post(dry_run='on'), 'Dry-Run — keine Daten wurden gespeichert')
+        self.assertEqual(self.holding.quantity, Decimal('70'))
+        self.call_command.assert_not_called()
+
+    def test_sell_reduces_quantity_and_keeps_average_price(self):
+        self._post()
+        self.assertEqual(self.holding.quantity, Decimal('30'))
+        self.assertEqual(self.holding.average_purchase_price, Decimal('43.91'))
+        self.call_command.assert_not_called()

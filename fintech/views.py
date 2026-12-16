@@ -912,7 +912,6 @@ def watchlist_export(request):
 @never_cache
 @superuser_required
 def portfolio_import(request):
-    call_command("update_prices")  # Preise vor Import aktualisieren, damit sie in der UI direkt sichtbar sind
     if request.method == "POST":
         csv_file = request.FILES.get("csv_file")
         dry_run  = request.POST.get("dry_run") == "on"
