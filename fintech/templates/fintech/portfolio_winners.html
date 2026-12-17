@@ -129,7 +129,7 @@
                             {% endif %}
                             {% if not demo %}<a href="/admin/fintech/holdings/{{ r.holdings_id }}/change/" class="edit-link" title="Bearbeiten">✏</a>{% endif %}
                         </div>
-                        <div class="entry-isin">{{ r.isin }}</div>
+                        <div class="entry-isin">{{ r.isin }}{% if r.price_time %} · Kurs {{ r.price_time }}{% endif %}</div>
                     </div>
                     <div class="text-end">
                         <div class="entry-perf {% if r.day_perc >= 0 %}perf-positive{% else %}perf-negative{% endif %}">{{ r.day_perc|de_percent:2 }}</div>
@@ -160,7 +160,7 @@
                             {% endif %}
                             {% if not demo %}<a href="/admin/fintech/holdings/{{ r.holdings_id }}/change/" class="edit-link" title="Bearbeiten">✏</a>{% endif %}
                         </div>
-                        <div class="entry-isin">{{ r.isin }}</div>
+                        <div class="entry-isin">{{ r.isin }}{% if r.price_time %} · Kurs {{ r.price_time }}{% endif %}</div>
                     </div>
                     <div class="entry-perf {% if r.total_perc >= 0 %}perf-positive{% else %}perf-negative{% endif %}">{{ r.total_perc|de_percent:1 }}</div>
                 </div>
@@ -186,7 +186,7 @@
                             {% endif %}
                             {% if not demo %}<a href="/admin/fintech/holdings/{{ r.holdings_id }}/change/" class="edit-link" title="Bearbeiten">✏</a>{% endif %}
                         </div>
-                        <div class="entry-isin">{{ r.isin }}</div>
+                        <div class="entry-isin">{{ r.isin }}{% if r.price_time %} · Kurs {{ r.price_time }}{% endif %}</div>
                     </div>
                     <div class="entry-perf {% if r.total_perc >= 0 %}perf-positive{% else %}perf-negative{% endif %}">{{ r.total_perc|de_percent:1 }}</div>
                 </div>
@@ -212,7 +212,7 @@
                             {% endif %}
                             {% if not demo %}<a href="/admin/fintech/holdings/{{ r.holdings_id }}/change/" class="edit-link" title="Bearbeiten">✏</a>{% endif %}
                         </div>
-                        <div class="entry-isin">{{ r.isin }}</div>
+                        <div class="entry-isin">{{ r.isin }}{% if r.price_time %} · Kurs {{ r.price_time }}{% endif %}</div>
                     </div>
                     <div class="text-end">
                         <div class="entry-perf {% if r.day_perc >= 0 %}perf-positive{% else %}perf-negative{% endif %}">{{ r.day_perc|de_percent:2 }}</div>
@@ -226,6 +226,13 @@
         </div>
 
     </div>
+
+    {% if day_no_price %}
+    <div class="mt-4 small text-muted" id="day-no-price">
+        <div class="label-small mb-1">🕘 Noch kein Kurs heute ({{ day_no_price|length }}) — nicht in den Tageswerten</div>
+        {% for r in day_no_price %}{{ r.name }} <span class="entry-isin">(Kurs {{ r.price_time|default:"—" }})</span>{% if not forloop.last %}, {% endif %}{% endfor %}
+    </div>
+    {% endif %}
 
     {% if day_flagged %}
     <div class="mt-4 small text-muted" id="day-flagged">

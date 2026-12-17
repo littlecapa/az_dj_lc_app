@@ -7,7 +7,8 @@ ohne aktuellen Kurs angelegt wird — schlägt der Kurs-Abruf fehl, wird nichts
 gespeichert.
 """
 import logging
-from datetime import timedelta
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 from typing import NamedTuple, Optional
 
@@ -421,17 +422,49 @@ DAY_PLAUSIBLE_PERC_DEFAULT = Decimal("15")
 
 DAY_PROBLEM_STALE = 'stale'
 DAY_PROBLEM_IMPLAUSIBLE = 'implausible'
+DAY_PROBLEM_NO_PRICE_TODAY = 'no_price_today'
+
+# Handelstag wie bei Scalable/gettex (deutsche Zeit): Vortageskurs ist der letzte
+# Kurs des vorigen Handelstags bis 22:00 (Handelsschluss gettex), ein Kurs zählt
+# erst ab 09:00 (Xetra-Eröffnung) als Kurs des Handelstags. Vor 09:00 und am
+# Wochenende gilt noch der letzte Werktag als Handelstag. Feiertage: nicht berücksichtigt.
+MARKET_TZ = ZoneInfo('Europe/Berlin')
+DAY_REF_CLOSE = time(22, 0)
+DAY_OPEN = time(9, 0)
+
+
+class TradingDay(NamedTuple):
+    date: object            # Handelstag (date)
+    ref_cutoff: datetime    # Vortageskurs = letzter Kurs <= diesem Zeitpunkt
+    opens_at: datetime      # aktueller Kurs muss mindestens so neu sein
+
+
+def trading_day(now=None) -> TradingDay:
+    now = (now or timezone.now()).astimezone(MARKET_TZ)
+    day = now.date()
+    if now.time() < DAY_OPEN:
+        day -= timedelta(days=1)
+    while day.weekday() >= 5:          # Sa/So → Freitag
+        day -= timedelta(days=1)
+    prev = day - timedelta(days=1)
+    while prev.weekday() >= 5:
+        prev -= timedelta(days=1)
+    return TradingDay(
+        date=day,
+        ref_cutoff=datetime.combine(prev, DAY_REF_CLOSE, tzinfo=MARKET_TZ),
+        opens_at=datetime.combine(day, DAY_OPEN, tzinfo=MARKET_TZ),
+    )
 
 
 def annotate_day_reference(holdings_qs):
-    """Annotiert Holdings mit dem letzten Kurs vor heute (yesterday_price) und
-    dessen Zeitstempel (yesterday_ts) — Basis für day_reference_price()."""
+    """Annotiert Holdings mit dem Vortageskurs (yesterday_price = letzter Kurs bis
+    22:00 deutscher Zeit am vorigen Handelstag) und dessen Zeitstempel
+    (yesterday_ts) — Basis für day_reference_price()."""
     from django.db.models import DateTimeField, DecimalField, OuterRef, Subquery
 
-    today = timezone.localdate()
     ref = Price.objects.filter(
         asset=OuterRef('asset_id'),
-        timestamp__date__lt=today,
+        timestamp__lte=trading_day().ref_cutoff,
     ).order_by('-timestamp')
     return holdings_qs.annotate(
         yesterday_price=Subquery(
@@ -443,14 +476,15 @@ def annotate_day_reference(holdings_qs):
 
 class DayReference(NamedTuple):
     price: Optional[Decimal]       # verwendbarer Vortageskurs oder None
-    problem: Optional[str]         # None | DAY_PROBLEM_STALE | DAY_PROBLEM_IMPLAUSIBLE
+    problem: Optional[str]         # None | DAY_PROBLEM_STALE | _IMPLAUSIBLE | _NO_PRICE_TODAY
     raw_perc: Optional[Decimal]    # ungeprüfte Veränderung zum Referenzkurs in %
     ref_date: Optional[object]     # Datum des Referenzkurses
 
 
 def day_reference_price(h) -> DayReference:
     """Prüft den Referenzkurs einer mit annotate_day_reference() geladenen
-    Holding. Liefert price=None, wenn es keinen gibt, er zu alt ist oder die
+    Holding. Liefert price=None, wenn es keinen gibt, er zu alt ist, der
+    aktuelle Kurs noch nicht vom Handelstag ist (vor 09:00 abgerufen) oder die
     Veränderung die Plausibilitätsgrenze der Asset-Klasse überschreitet."""
     yest = getattr(h, 'yesterday_price', None)
     ts   = getattr(h, 'yesterday_ts', None)
@@ -458,10 +492,15 @@ def day_reference_price(h) -> DayReference:
     if not yest or not cur:
         return DayReference(None, None, None, None)
 
+    td = trading_day()
     raw_perc = (cur / yest - 1) * 100
-    ref_date = timezone.localdate(ts) if ts else None
-    if ref_date is None or (timezone.localdate() - ref_date).days > DAY_REF_MAX_AGE_DAYS:
+    ref_date = ts.astimezone(MARKET_TZ).date() if ts else None
+    if ref_date is None or (td.date - ref_date).days > DAY_REF_MAX_AGE_DAYS:
         return DayReference(None, DAY_PROBLEM_STALE, raw_perc, ref_date)
+
+    cur_ts = h.asset.current_price_timestamp
+    if cur_ts is None or cur_ts < td.opens_at:
+        return DayReference(None, DAY_PROBLEM_NO_PRICE_TODAY, raw_perc, ref_date)
 
     limit = DAY_PLAUSIBLE_PERC.get(h.asset.asset_class, DAY_PLAUSIBLE_PERC_DEFAULT)
     if abs(raw_perc) > limit:
@@ -484,6 +523,16 @@ def stale_held_assets(max_age_days: int = DAY_REF_MAX_AGE_DAYS) -> list:
         .distinct()
         .order_by('current_price_timestamp')
     )
+
+
+def _price_time_label(ts) -> str:
+    """Kurszeitpunkt in deutscher Zeit: „10:15“ heute, sonst „16.12. 22:45“."""
+    if ts is None:
+        return ''
+    local = ts.astimezone(MARKET_TZ)
+    if local.date() == timezone.now().astimezone(MARKET_TZ).date():
+        return local.strftime('%H:%M')
+    return local.strftime('%d.%m. %H:%M')
 
 
 def winner_rows(demo: bool = False) -> list:
@@ -530,6 +579,7 @@ def winner_rows(demo: bool = False) -> list:
             'day_problem':  ref.problem,
             'day_raw_perc': ref.raw_perc,
             'day_ref_date': ref.ref_date,
+            'price_time':   _price_time_label(h.asset.current_price_timestamp),
             'invested':     invested  if invested  > 0 else None,
             'current':      current   if cur_price > 0 else None,
             'yesterday':    yesterday if yesterday > 0 else None,

@@ -1,6 +1,8 @@
 import json
 import re
+from datetime import datetime, timezone as dt_timezone
 from decimal import Decimal
+from unittest import mock
 
 from django.contrib.auth.models import User
 from django.test import TestCase, TransactionTestCase, override_settings
@@ -675,11 +677,16 @@ class WinnerDayChangeTests(TestCase):
     Anlass: Alphabet A stand am 08.12.2026 mit −20,53 % in „📉 Day“, weil der letzte
     gespeicherte Kurs vor heute vom Mai 2026 war (334,85 € → 266,10 €)."""
 
+    # Feste Uhrzeit: Mittwoch 16.12.2026, 14:00 deutscher Zeit (Handelstag, nach 09:00)
+    NOW = datetime(2026, 12, 16, 13, 0, tzinfo=dt_timezone.utc)
+
     def setUp(self):
         from datetime import timedelta
-        from django.utils import timezone
         from fintech.models import Asset, Holdings, Price
-        now = timezone.now()
+        patcher = mock.patch('django.utils.timezone.now', return_value=self.NOW)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        now = self.NOW
 
         def position(isin, name, asset_class, prices, qty='10', avg='200'):
             asset = Asset.objects.create(isin=isin, name=name, asset_class=asset_class)
@@ -762,6 +769,58 @@ class WinnerDayChangeTests(TestCase):
         self.assertEqual(self._rows()['DE000DTR0CK8']['total_perc'], Decimal('50'))
         a.current_price = Decimal('10'); a.save()
         self.assertEqual(self._rows()['DE000DTR0CK8']['total_perc'], Decimal('50'))
+
+    def test_trading_day_boundaries(self):
+        from fintech.services import trading_day, MARKET_TZ
+        def td(y, m, d, hh, mm=0):
+            return trading_day(datetime(y, m, d, hh, mm, tzinfo=MARKET_TZ))
+        t = td(2026, 12, 16, 14)                      # Mittwoch nachmittags
+        self.assertEqual(str(t.date), '2026-12-16')
+        self.assertEqual(t.ref_cutoff, datetime(2026, 12, 15, 22, 0, tzinfo=MARKET_TZ))
+        t = td(2026, 12, 16, 8, 30)                   # vor 09:00 → noch Dienstag
+        self.assertEqual(str(t.date), '2026-12-15')
+        t = td(2026, 12, 19, 12)                      # Samstag → Freitag gegen Donnerstag
+        self.assertEqual(str(t.date), '2026-12-18')
+        self.assertEqual(t.ref_cutoff, datetime(2026, 12, 17, 22, 0, tzinfo=MARKET_TZ))
+        t = td(2026, 12, 21, 10)                      # Montag gegen Freitag 22:00
+        self.assertEqual(t.ref_cutoff, datetime(2026, 12, 18, 22, 0, tzinfo=MARKET_TZ))
+
+    def test_reference_is_last_price_until_22h_previous_day(self):
+        """US-Aktie: Kurs nach 22:00 (nur Wechselkurs bewegt) ist nicht der Vortageskurs.
+        Vorher wurde um Mitternacht UTC geschnitten → +0,00 % bis zur US-Eröffnung."""
+        from datetime import timedelta
+        from fintech.models import Asset, Holdings, Price
+        a = Asset.objects.create(isin='US9311421039', name='Walmart', asset_class='STOCK')
+        for ts, price in [(datetime(2026, 12, 15, 20, 30), '100'),   # 21:30 Berlin → Referenz
+                          (datetime(2026, 12, 15, 23, 30), '101'),   # 00:30 Berlin, nach 22:00
+                          (datetime(2026, 12, 16, 12, 0), '102')]:   # heute 13:00 Berlin
+            Price.objects.create(asset=a, current_price=Decimal(price),
+                                 timestamp=ts.replace(tzinfo=dt_timezone.utc))
+        Holdings.objects.create(asset=a, quantity=Decimal('1'), average_purchase_price=Decimal('90'), category=20)
+        r = self._rows()['US9311421039']
+        self.assertEqual(r['day_perc'], Decimal('2'))
+        self.assertEqual(r['price_time'], '13:00')
+
+    def test_price_before_open_is_no_price_today(self):
+        from fintech.models import Asset, Holdings, Price
+        a = Asset.objects.create(isin='DE0005190003', name='BMW', asset_class='STOCK')
+        for ts, price in [(datetime(2026, 12, 15, 16, 30), '58.88'),  # Di 17:30 Berlin
+                          (datetime(2026, 12, 16, 7, 45), '58.72')]:  # Mi 08:45 Berlin, vor Öffnung
+            Price.objects.create(asset=a, current_price=Decimal(price),
+                                 timestamp=ts.replace(tzinfo=dt_timezone.utc))
+        Holdings.objects.create(asset=a, quantity=Decimal('10'), average_purchase_price=Decimal('50'), category=20)
+        r = self._rows()['DE0005190003']
+        self.assertIsNone(r['day_perc'])
+        self.assertIsNone(r['yesterday'])
+        self.assertEqual(r['day_problem'], 'no_price_today')
+        self.client.force_login(User.objects.create_superuser('littlecapa', password='pw'))
+        page = self.client.get('/fintech/winner/?all=1')
+        self.assertEqual([x['isin'] for x in page.context['day_no_price']], ['DE0005190003'])
+        day_isins = {x['isin'] for x in page.context['day_best'] + page.context['day_worst']}
+        self.assertNotIn('DE0005190003', day_isins)
+        self.assertNotIn('DE0005190003', {x['isin'] for x in page.context['day_flagged']})
+        self.assertContains(page, 'Noch kein Kurs heute (1)')
+        self.assertEqual(page.context['day_abs_total'], Decimal('10'))  # nur SAP
 
     def test_other_portfolio_pages_use_same_reference(self):
         self.client.force_login(User.objects.create_superuser('littlecapa', password='pw'))
