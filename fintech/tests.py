@@ -906,6 +906,72 @@ class ComdirectCurrencyTests(TestCase):
         self.assertEqual(req._extract_price(soup, 'DE0007030009'), ('1.734,50', 'EUR'))
 
 
+class GermanVenuePriceTests(TestCase):
+    """US-Werte: Comdirect zeigt standardmäßig Nasdaq/NYSE in USD (Stand Vortag 22:00),
+    der Kurs kommt dann von gettex (EUR, live) — Anlass IREN am 17.12.2026."""
+
+    HOME = ('<meta itemprop="description" content="Typ: Aktie, WKN: A3C7R6, ISIN: AU0000185993, '
+            'Börse: Nasdaq, Kurs: 12,29 USD, Stand: vom 16.12.2026 22:00">'
+            '<select name="ID_NOTATION"><option value="1">LT Baader Trading</option>'
+            '<option value="463210685">Tradegate</option><option value="463829844">gettex</option>'
+            '<option value="2">Nasdaq</option></select>')
+    GETTEX = ('<meta itemprop="description" content="Typ: Aktie, WKN: A3C7R6, ISIN: AU0000185993, '
+              'Börse: gettex, Kurs: 12,398 EUR, Stand: vom 17.12.2026 14:07">')
+
+    def _req(self):
+        from fintech.apis.services.comdirect import ComdirectRequest
+        req = ComdirectRequest.__new__(ComdirectRequest)
+        req.base_url = 'https://www.comdirect.de/inf/aktien/{isin}'
+        return req
+
+    def _soup(self, html):
+        from bs4 import BeautifulSoup
+        return BeautifulSoup(html, 'html.parser')
+
+    def test_foreign_home_venue_loads_gettex(self):
+        req = self._req()
+        resp = mock.Mock(content=self.GETTEX.encode(), raise_for_status=mock.Mock())
+        with mock.patch.object(req, 'fetch_soup', return_value=self._soup(self.HOME)), \
+             mock.patch('fintech.apis.services.comdirect.requests.get', return_value=resp) as get:
+            self.assertEqual(req.isin2price_venue('AU0000185993'), ('12,398', 'EUR', 'gettex', True))
+        self.assertIn('?ID_NOTATION=463829844', get.call_args[0][0])
+
+    def test_eur_home_venue_unchanged_and_fallback_to_home(self):
+        req = self._req()
+        xetra = self._soup('<meta itemprop="description" content="Typ: Aktie, ISIN: DE0005190003, '
+                           'Börse: Xetra, Kurs: 58,24 EUR, Stand: vom 17.12.2026 13:51">')
+        with mock.patch.object(req, 'fetch_soup', return_value=xetra), \
+             mock.patch('fintech.apis.services.comdirect.requests.get') as get:
+            self.assertEqual(req.isin2price_venue('DE0005190003'), ('58,24', 'EUR', 'Xetra', False))
+        get.assert_not_called()
+        # Kein deutscher Börsenplatz erreichbar → Heimatbörse wie bisher
+        with mock.patch.object(req, 'fetch_soup', return_value=self._soup(self.HOME)), \
+             mock.patch('fintech.apis.services.comdirect.requests.get', side_effect=Exception('timeout')):
+            self.assertEqual(req.isin2price_venue('AU0000185993'), ('12,29', 'USD', 'Nasdaq', False))
+
+    def _pm(self, comdirect, yahoo, tiebreaker=None):
+        from fintech.apis.services.provider_manager import ProviderManager
+        pm = ProviderManager.__new__(ProviderManager)
+        pm._fetch_comdirect_price = mock.Mock(return_value=comdirect)
+        pm._fetch_yahoo_price = mock.Mock(return_value=yahoo)
+        pm._fetch_tiebreaker_price = mock.Mock(return_value=tiebreaker)
+        return pm
+
+    def test_german_venue_price_wins_over_stale_yahoo(self):
+        # gettex +8 % vor US-Eröffnung, Yahoo steht auf Vortagsschluss
+        pm = self._pm((Decimal('12.40'), True), Decimal('11.48'))
+        self.assertEqual(pm.isin2price('AU0000185993', 'STOCK'), Decimal('12.40'))
+        pm._fetch_tiebreaker_price.assert_not_called()
+
+    def test_german_venue_far_off_falls_back_to_median(self):
+        pm = self._pm((Decimal('20'), True), Decimal('10'), tiebreaker=Decimal('10.2'))
+        self.assertEqual(pm.isin2price('AU0000185993', 'STOCK'), Decimal('10.2'))
+
+    def test_home_venue_keeps_median(self):
+        pm = self._pm((Decimal('100'), False), Decimal('102'), tiebreaker=Decimal('101.5'))
+        self.assertEqual(pm.isin2price('DE0005190003', 'STOCK'), Decimal('101.5'))
+
+
 class StalePriceWarningTests(TestCase):
     """update_prices warnt, wenn gehaltene Assets tagelang keinen neuen Kurs bekommen."""
 

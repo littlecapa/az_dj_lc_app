@@ -19,6 +19,10 @@ MAX_WKN_RETRIES = 2
 # If two primary providers differ by more than this fraction, a third provider
 # is consulted and the median of all available results is returned.
 PRICE_DELTA_THRESHOLD = Decimal("0.01")  # 1 %
+# Deutscher Börsenkurs (gettex …) eines Auslandswerts gegen Yahoo (Heimatbörse):
+# vor der US-Eröffnung steht Yahoo still, Abweichungen von einigen Prozent sind
+# dann echt. Erst darüber gilt der deutsche Kurs als zweifelhaft.
+GERMAN_VENUE_MAX_DELTA = Decimal("0.15")  # 15 %
 
 
 class ProviderManager:
@@ -87,7 +91,7 @@ class ProviderManager:
         prices: list[Decimal] = []
 
         # --- Primary provider: Comdirect ---
-        comdirect_price = self._fetch_comdirect_price(isin, type_)
+        comdirect_price, german_venue = self._fetch_comdirect_price(isin, type_)
         if comdirect_price is not None:
             prices.append(comdirect_price)
 
@@ -95,6 +99,18 @@ class ProviderManager:
         yahoo_price = self._fetch_yahoo_price(isin, symbol_override=yahoo_symbol)
         if yahoo_price is not None:
             prices.append(yahoo_price)
+
+        # Auslandswert mit Kurs von einem deutschen Börsenplatz (gettex …): dieser
+        # Kurs gilt, Yahoo (Heimatbörse, steht außerhalb ihrer Handelszeit still)
+        # nur als grobe Plausibilitätsprüfung — der Mittelwert zeigte sonst
+        # vormittags nur die halbe Bewegung.
+        if german_venue and comdirect_price is not None:
+            if yahoo_price is None or self._delta_pct(comdirect_price, yahoo_price) <= GERMAN_VENUE_MAX_DELTA:
+                logger.info(f"isin2price [{isin}]: deutscher Börsenplatz {comdirect_price:.4f} EUR "
+                            f"(Yahoo {yahoo_price})")
+                return comdirect_price
+            logger.warning(f"isin2price [{isin}]: deutscher Börsenkurs {comdirect_price:.4f} weicht mehr als "
+                           f"{GERMAN_VENUE_MAX_DELTA:.0%} von Yahoo {yahoo_price:.4f} ab — normale Prüfung")
 
         if not prices:
             logger.error(f"isin2price: all primary providers failed for {isin}/{type_}")
@@ -129,10 +145,11 @@ class ProviderManager:
     # Provider fetch helpers — each returns Decimal | None
     # ------------------------------------------------------------------
 
-    def _fetch_comdirect_price(self, isin: str, type_: str) -> Optional[Decimal]:
+    def _fetch_comdirect_price(self, isin: str, type_: str) -> tuple[Optional[Decimal], bool]:
+        """(Kurs in EUR | None, kommt_von_deutschem_Börsenplatz_statt_Heimatbörse)."""
         try:
-            price, currency = self.com_requester[type_].isin2price(isin)
-            return self._convert_to_euro(price, currency)
+            price, currency, _venue, german = self.com_requester[type_].isin2price_venue(isin)
+            return self._convert_to_euro(price, currency), german
         except (KeyNotFoundWarning, KeyNotFoundError) as exc:
             # STOCK kann als FOND bei Comdirect gelistet sein (z.B. UK Investment Trusts)
             if type_ == AssetClass.STOCK.value:
@@ -140,13 +157,13 @@ class ProviderManager:
                 try:
                     price, currency = self.com_requester[AssetClass.FOND.value].isin2price(isin)
                     logger.info(f"FOND-Fallback erfolgreich für {isin}")
-                    return self._convert_to_euro(price, currency)
+                    return self._convert_to_euro(price, currency), False
                 except (KeyNotFoundWarning, KeyNotFoundError):
                     pass
                 except Exception as fond_exc:
                     logger.error(f"Comdirect FOND-Fallback unexpected error for {isin}: {fond_exc}")
             logger.warning(f"Comdirect price failed for {isin}: {exc}")
-            return None
+            return None, False
         except Exception as exc:
             # Netzwerk-/Server-Fehler (Timeout, Connection-Error, 5xx via
             # raise_for_status) sind KEINE KeyNotFoundWarning/-Error und wurden
@@ -155,7 +172,7 @@ class ProviderManager:
             # FIN-442: transiente Comdirect-Hänger, nicht nur fehlende
             # Kursquellen). Wie bei Yahoo: als gescheitert werten, weitermachen.
             logger.error(f"Comdirect unexpected error for {isin}: {exc}")
-            return None
+            return None, False
 
     def _fetch_yahoo_price(self, isin: str, symbol_override: Optional[str] = None) -> Optional[Decimal]:
         try:
