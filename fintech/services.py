@@ -424,18 +424,22 @@ DAY_PROBLEM_STALE = 'stale'
 DAY_PROBLEM_IMPLAUSIBLE = 'implausible'
 DAY_PROBLEM_NO_PRICE_TODAY = 'no_price_today'
 
-# Handelstag wie bei Scalable/gettex (deutsche Zeit): Vortageskurs ist der letzte
-# Kurs des vorigen Handelstags bis 22:00 (Handelsschluss gettex), ein Kurs zählt
-# erst ab 09:00 (Xetra-Eröffnung) als Kurs des Handelstags. Vor 09:00 und am
-# Wochenende gilt noch der letzte Werktag als Handelstag. Feiertage: nicht berücksichtigt.
+# Handelstag (deutsche Zeit): Vortageskurs ist der letzte Kurs vor 03:00 des
+# Handelstags. Bis dahin sind alle relevanten Börsen geschlossen: Xetra 17:30,
+# gettex/Tradegate/L&S 23:00, USA 22:00 (Nachbörse bis 02:00; in den Wochen der
+# Zeitumstellung eine Stunde früher) — der Vortageskurs ist damit für deutsche
+# wie US-Werte der Schlusskurs. Asiatische/australische Börsen handeln um 03:00
+# schon und passen nicht ganz. Ein Kurs zählt erst ab 09:00 (Xetra-Eröffnung) als
+# Kurs des Handelstags. Vor 09:00 und am Wochenende gilt noch der letzte Werktag
+# als Handelstag. Feiertage: nicht berücksichtigt.
 MARKET_TZ = ZoneInfo('Europe/Berlin')
-DAY_REF_CLOSE = time(22, 0)
+DAY_REF_CUTOFF = time(3, 0)
 DAY_OPEN = time(9, 0)
 
 
 class TradingDay(NamedTuple):
     date: object            # Handelstag (date)
-    ref_cutoff: datetime    # Vortageskurs = letzter Kurs <= diesem Zeitpunkt
+    ref_cutoff: datetime    # Vortageskurs = letzter Kurs vor diesem Zeitpunkt
     opens_at: datetime      # aktueller Kurs muss mindestens so neu sein
 
 
@@ -446,25 +450,22 @@ def trading_day(now=None) -> TradingDay:
         day -= timedelta(days=1)
     while day.weekday() >= 5:          # Sa/So → Freitag
         day -= timedelta(days=1)
-    prev = day - timedelta(days=1)
-    while prev.weekday() >= 5:
-        prev -= timedelta(days=1)
     return TradingDay(
         date=day,
-        ref_cutoff=datetime.combine(prev, DAY_REF_CLOSE, tzinfo=MARKET_TZ),
+        ref_cutoff=datetime.combine(day, DAY_REF_CUTOFF, tzinfo=MARKET_TZ),
         opens_at=datetime.combine(day, DAY_OPEN, tzinfo=MARKET_TZ),
     )
 
 
 def annotate_day_reference(holdings_qs):
-    """Annotiert Holdings mit dem Vortageskurs (yesterday_price = letzter Kurs bis
-    22:00 deutscher Zeit am vorigen Handelstag) und dessen Zeitstempel
+    """Annotiert Holdings mit dem Vortageskurs (yesterday_price = letzter Kurs vor
+    03:00 deutscher Zeit am Handelstag) und dessen Zeitstempel
     (yesterday_ts) — Basis für day_reference_price()."""
     from django.db.models import DateTimeField, DecimalField, OuterRef, Subquery
 
     ref = Price.objects.filter(
         asset=OuterRef('asset_id'),
-        timestamp__lte=trading_day().ref_cutoff,
+        timestamp__lt=trading_day().ref_cutoff,
     ).order_by('-timestamp')
     return holdings_qs.annotate(
         yesterday_price=Subquery(

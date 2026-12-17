@@ -776,29 +776,31 @@ class WinnerDayChangeTests(TestCase):
             return trading_day(datetime(y, m, d, hh, mm, tzinfo=MARKET_TZ))
         t = td(2026, 12, 16, 14)                      # Mittwoch nachmittags
         self.assertEqual(str(t.date), '2026-12-16')
-        self.assertEqual(t.ref_cutoff, datetime(2026, 12, 15, 22, 0, tzinfo=MARKET_TZ))
+        self.assertEqual(t.ref_cutoff, datetime(2026, 12, 16, 3, 0, tzinfo=MARKET_TZ))
         t = td(2026, 12, 16, 8, 30)                   # vor 09:00 → noch Dienstag
         self.assertEqual(str(t.date), '2026-12-15')
+        self.assertEqual(t.ref_cutoff, datetime(2026, 12, 15, 3, 0, tzinfo=MARKET_TZ))
         t = td(2026, 12, 19, 12)                      # Samstag → Freitag gegen Donnerstag
         self.assertEqual(str(t.date), '2026-12-18')
-        self.assertEqual(t.ref_cutoff, datetime(2026, 12, 17, 22, 0, tzinfo=MARKET_TZ))
-        t = td(2026, 12, 21, 10)                      # Montag gegen Freitag 22:00
-        self.assertEqual(t.ref_cutoff, datetime(2026, 12, 18, 22, 0, tzinfo=MARKET_TZ))
+        self.assertEqual(t.ref_cutoff, datetime(2026, 12, 18, 3, 0, tzinfo=MARKET_TZ))
+        t = td(2026, 12, 21, 10)                      # Montag: alles vor Mo 03:00 = Freitagsschluss
+        self.assertEqual(t.ref_cutoff, datetime(2026, 12, 21, 3, 0, tzinfo=MARKET_TZ))
 
-    def test_reference_is_last_price_until_22h_previous_day(self):
-        """US-Aktie: Kurs nach 22:00 (nur Wechselkurs bewegt) ist nicht der Vortageskurs.
-        Vorher wurde um Mitternacht UTC geschnitten → +0,00 % bis zur US-Eröffnung."""
-        from datetime import timedelta
+    def test_reference_is_last_price_before_3am(self):
+        """IREN am 17.12.2026: Abruf 20:30 (mitten im US-Handel), US-Schluss erst um
+        23:00 abgerufen. Vortageskurs muss der US-Schluss sein, nicht der 20:30-Kurs
+        (mit Schnitt 22:00 zeigte die App +1,28 % = gestrige letzte US-Stunden)."""
         from fintech.models import Asset, Holdings, Price
-        a = Asset.objects.create(isin='US9311421039', name='Walmart', asset_class='STOCK')
-        for ts, price in [(datetime(2026, 12, 15, 20, 30), '100'),   # 21:30 Berlin → Referenz
-                          (datetime(2026, 12, 15, 23, 30), '101'),   # 00:30 Berlin, nach 22:00
-                          (datetime(2026, 12, 16, 12, 0), '102')]:   # heute 13:00 Berlin
+        a = Asset.objects.create(isin='AU0000185993', name='IREN', asset_class='STOCK')
+        for ts, price in [(datetime(2026, 12, 15, 19, 30), '11.3369'),  # Di 20:30 Berlin
+                          (datetime(2026, 12, 15, 22, 0), '11.4817'),   # Di 23:00, US-Schluss
+                          (datetime(2026, 12, 16, 3, 0), '11.4817'),    # Mi 04:00, nach dem Schnitt
+                          (datetime(2026, 12, 16, 12, 0), '12.0'),]:    # Mi 13:00
             Price.objects.create(asset=a, current_price=Decimal(price),
                                  timestamp=ts.replace(tzinfo=dt_timezone.utc))
-        Holdings.objects.create(asset=a, quantity=Decimal('1'), average_purchase_price=Decimal('90'), category=20)
-        r = self._rows()['US9311421039']
-        self.assertEqual(r['day_perc'], Decimal('2'))
+        Holdings.objects.create(asset=a, quantity=Decimal('1'), average_purchase_price=Decimal('20'), category=20)
+        r = self._rows()['AU0000185993']
+        self.assertEqual(r['yesterday'], Decimal('11.4817'))
         self.assertEqual(r['price_time'], '13:00')
 
     def test_price_before_open_is_no_price_today(self):
