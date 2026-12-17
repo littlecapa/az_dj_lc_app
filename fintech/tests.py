@@ -730,6 +730,39 @@ class WinnerDayChangeTests(TestCase):
         self.assertEqual({x['isin'] for x in r.context['day_flagged']}, {'US02079K3059', 'DE0005140008'})
         self.assertContains(r, 'kein aktueller Vortageskurs')
 
+    def test_top_n_default_and_all_switch(self):
+        from fintech.models import Asset, Holdings
+        from fintech.views import TOP_N
+        for i in range(TOP_N + 2):
+            a = Asset.objects.create(isin=f'XX000000{i:04d}', name=f'Pos {i}', asset_class='STOCK',
+                                     current_price=Decimal(100 + i))
+            Holdings.objects.create(asset=a, quantity=Decimal('1'),
+                                    average_purchase_price=Decimal('100'), category=20)
+        self.client.force_login(User.objects.create_superuser('littlecapa', password='pw'))
+        r = self.client.get('/fintech/winner/')
+        self.assertEqual(len(r.context['total_best']), TOP_N)
+        self.assertFalse(r.context['show_all'])
+        self.assertContains(r, 'id="show-all-switch"')
+        self.assertEqual(len(r.context['total_worst']), TOP_N)
+        r = self.client.get('/fintech/winner/?all=1')
+        self.assertTrue(r.context['show_all'])
+        # 15 Positionen (12 + 3 aus setUp): jede genau einmal, links 8, rechts 7
+        best, worst = r.context['total_best'], r.context['total_worst']
+        self.assertEqual((len(best), len(worst)), (8, 7))
+        self.assertEqual(len({x['isin'] for x in best + worst}), TOP_N + 2 + 3)
+        self.assertGreaterEqual(min(x['total_perc'] for x in best), max(x['total_perc'] for x in worst))
+        self.assertEqual(worst[0]['total_perc'], min(x['total_perc'] for x in worst))  # schlechteste zuerst
+
+    def test_fixed_total_perc_ignores_price(self):
+        from fintech.models import Asset, Holdings
+        a = Asset.objects.create(isin='DE000DTR0CK8', name='Daimler Truck', asset_class='STOCK',
+                                 current_price=Decimal('42'))
+        Holdings.objects.create(asset=a, quantity=Decimal('37'), average_purchase_price=Decimal('0'),
+                                category=20, fixed_total_perc=Decimal('50'))
+        self.assertEqual(self._rows()['DE000DTR0CK8']['total_perc'], Decimal('50'))
+        a.current_price = Decimal('10'); a.save()
+        self.assertEqual(self._rows()['DE000DTR0CK8']['total_perc'], Decimal('50'))
+
     def test_other_portfolio_pages_use_same_reference(self):
         self.client.force_login(User.objects.create_superuser('littlecapa', password='pw'))
         r = self.client.get('/fintech/overall/')
@@ -925,3 +958,18 @@ class PortfolioImportTests(TestCase):
         self.assertEqual(self.holding.quantity, Decimal('30'))
         self.assertEqual(self.holding.average_purchase_price, Decimal('43.91'))
         self.call_command.assert_not_called()
+
+    def test_file_encodings(self):
+        """Latin-1 (z. B. aus Excel) und UTF-8 mit BOM werden genauso gelesen wie UTF-8."""
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from fintech.models import Asset
+        for nr, encoding in enumerate(('utf-8', 'utf-8-sig', 'latin-1')):
+            with self.subTest(encoding=encoding):
+                isin = f'DE000000000{nr}'
+                # isin als erste Spalte: ein nicht entferntes BOM würde den Spaltennamen verfälschen
+                data = ('isin;status;description;assetType;type;shares;price;currency\n'
+                        f'{isin};Executed;Münchener Rück;Security;Buy;2;500,00;EUR\n')
+                r = self.client.post('/fintech/import', {
+                    'csv_file': SimpleUploadedFile('kauf.csv', data.encode(encoding))}, follow=True)
+                self.assertEqual(r.context['result']['imported'], 1)
+                self.assertEqual(Asset.objects.get(isin=isin).name, 'Münchener Rück')

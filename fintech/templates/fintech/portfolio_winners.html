@@ -42,6 +42,15 @@
     <div class="d-flex align-items-center mb-3 gap-3">
         <h2 class="mb-0">Winners &amp; Losers</h2>
         <a href="{% url 'fintech:portfolio-performance' %}" class="text-muted small">← Portfolio</a>
+        <div class="ms-auto d-flex align-items-center gap-2 small" id="winner-scope">
+            <span class="{% if not show_all %}fw-bold{% else %}text-muted{% endif %}">Top {{ top_n }}</span>
+            <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" role="switch" id="show-all-switch"
+                       aria-label="Alle Positionen zeigen" {% if show_all %}checked{% endif %}
+                       onchange="window.location.search = this.checked ? '?all=1' : ''">
+            </div>
+            <span class="{% if show_all %}fw-bold{% else %}text-muted{% endif %}">All</span>
+        </div>
     </div>
 
     <!-- Summary Gesamt -->
@@ -123,7 +132,7 @@
                         <div class="entry-isin">{{ r.isin }}</div>
                     </div>
                     <div class="text-end">
-                        <div class="entry-perf perf-positive">{{ r.day_perc|de_percent:2 }}</div>
+                        <div class="entry-perf {% if r.day_perc >= 0 %}perf-positive{% else %}perf-negative{% endif %}">{{ r.day_perc|de_percent:2 }}</div>
                         {% if r.total_perc is not None %}
                         <div class="entry-perf-sub {% if r.total_perc >= 0 %}perf-positive{% else %}perf-negative{% endif %}">({{ r.total_perc|de_percent:1 }})</div>
                         {% endif %}
@@ -153,7 +162,7 @@
                         </div>
                         <div class="entry-isin">{{ r.isin }}</div>
                     </div>
-                    <div class="entry-perf perf-positive">{{ r.total_perc|de_percent:1 }}</div>
+                    <div class="entry-perf {% if r.total_perc >= 0 %}perf-positive{% else %}perf-negative{% endif %}">{{ r.total_perc|de_percent:1 }}</div>
                 </div>
             </div>
             {% empty %}<p class="text-muted small">Keine Daten</p>{% endfor %}
@@ -179,7 +188,7 @@
                         </div>
                         <div class="entry-isin">{{ r.isin }}</div>
                     </div>
-                    <div class="entry-perf perf-negative">{{ r.total_perc|de_percent:1 }}</div>
+                    <div class="entry-perf {% if r.total_perc >= 0 %}perf-positive{% else %}perf-negative{% endif %}">{{ r.total_perc|de_percent:1 }}</div>
                 </div>
             </div>
             {% empty %}<p class="text-muted small">Keine Daten</p>{% endfor %}
@@ -206,7 +215,7 @@
                         <div class="entry-isin">{{ r.isin }}</div>
                     </div>
                     <div class="text-end">
-                        <div class="entry-perf perf-negative">{{ r.day_perc|de_percent:2 }}</div>
+                        <div class="entry-perf {% if r.day_perc >= 0 %}perf-positive{% else %}perf-negative{% endif %}">{{ r.day_perc|de_percent:2 }}</div>
                         {% if r.total_perc is not None %}
                         <div class="entry-perf-sub {% if r.total_perc >= 0 %}perf-positive{% else %}perf-negative{% endif %}">({{ r.total_perc|de_percent:1 }})</div>
                         {% endif %}

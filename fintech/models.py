@@ -303,6 +303,19 @@ class Holdings(models.Model):
         ),
     )
 
+    fixed_total_perc = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        verbose_name="Feste Gesamtperformance %",
+        help_text=(
+            "Optional: Gesamtperformance in % auf /fintech/winner/ fest vorgeben, "
+            "unabhängig vom Kurs (z. B. Spin-off mit Kaufkurs 0 wie Daimler Truck). "
+            "Leer = aus Kurs und Durchschnittspreis berechnen."
+        ),
+    )
+
     demo = models.BooleanField(
         default=False,
         help_text=(

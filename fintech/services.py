@@ -514,6 +514,8 @@ def winner_rows(demo: bool = False) -> list:
         yesterday  = yest_price * h.quantity
 
         total_perc = (current / invested  - 1) * 100 if invested  > 0 else None
+        if h.fixed_total_perc is not None:  # fest vorgegeben, unabhängig vom Kurs
+            total_perc = h.fixed_total_perc
         day_perc   = (current / yesterday - 1) * 100 if yesterday > 0 else None
 
         rows.append({

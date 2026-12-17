@@ -126,7 +126,7 @@ class HoldingsAdmin(admin.ModelAdmin):
 
     fieldsets = (
         (None, {'fields': ('asset', 'quantity', 'category', 'not_for_sale', 'stake_recovered', 'demo')}),
-        ('Finanzen', {'fields': ('average_purchase_price', 'get_total_investment', 'get_current_value')}),
+        ('Finanzen', {'fields': ('average_purchase_price', 'fixed_total_perc', 'get_total_investment', 'get_current_value')}),
         ('52-Wochen-Range', {'fields': ('get_week52_info',)}),
         ('Notizen', {'fields': ('notes',), 'classes': ('collapse',)}),
         ('Metadaten', {'fields': ('created_at', 'updated_at'), 'classes': ('collapse',)}),

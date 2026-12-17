@@ -924,10 +924,11 @@ def portfolio_import(request):
             request.session["import_error"] = "Nur CSV-Dateien werden unterstützt."
             return redirect("fintech:portfolio-import")
 
+        raw = csv_file.read()  # nur einmal lesen: ein zweites read() liefert nichts mehr
         try:
-            content = csv_file.read().decode("utf-8")
+            content = raw.decode("utf-8-sig")
         except UnicodeDecodeError:
-            content = csv_file.read().decode("latin-1")
+            content = raw.decode("latin-1")
 
         result = import_transactions(content, dry_run=dry_run)
 
@@ -1242,22 +1243,32 @@ TOP_N = 10
 
 @staff_required_unless_demo
 def portfolio_winners(request, demo=False):
-    """4-Spalten-Übersicht: Tages/Gesamt-Top5 und -Flop5."""
-    rows = winner_rows(demo)
+    """4-Spalten-Übersicht: Tages/Gesamt-Top10 und -Flop10.
 
-    def top(lst, key, reverse=True):
-        valid = [r for r in lst if r[key] is not None]
-        return sorted(valid, key=lambda r: r[key], reverse=reverse)[:TOP_N]
+    Mit ?all=1 erscheint jede Position genau einmal: die bessere Hälfte in der
+    📈-Spalte, die schlechtere in der 📉-Spalte (schlechteste zuerst)."""
+    rows = winner_rows(demo)
+    show_all = request.GET.get('all') == '1'
+
+    def split(key):
+        ranked = sorted((r for r in rows if r[key] is not None), key=lambda r: r[key], reverse=True)
+        if not show_all:
+            return ranked[:TOP_N], ranked[::-1][:TOP_N]
+        half = (len(ranked) + 1) // 2
+        return ranked[:half], ranked[half:][::-1]
+
+    day_best, day_worst = split('day_perc')
+    total_best, total_worst = split('total_perc')
 
     totals = winner_totals(rows)
     total_inv, total_cur, total_yest = totals['invested'], totals['current'], totals['yesterday']
     day_cur = totals['day_current']
 
     return render(request, 'fintech/portfolio_winners.html', {
-        'day_best':      top(rows, 'day_perc',   reverse=True),
-        'total_best':    top(rows, 'total_perc', reverse=True),
-        'total_worst':   top(rows, 'total_perc', reverse=False),
-        'day_worst':     top(rows, 'day_perc',   reverse=False),
+        'day_best':      day_best,
+        'total_best':    total_best,
+        'total_worst':   total_worst,
+        'day_worst':     day_worst,
         'total_inv':     total_inv,
         'total_cur':     total_cur,
         'total_yest':    total_yest,
@@ -1268,6 +1279,8 @@ def portfolio_winners(request, demo=False):
         'day_flagged':   sorted((r for r in rows if r['day_problem']),
                                 key=lambda r: abs(r['day_raw_perc']), reverse=True),
         'demo':          demo,
+        'show_all':      show_all,
+        'top_n':         TOP_N,
     })
 
 
