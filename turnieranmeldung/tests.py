@@ -9,7 +9,7 @@ from django.utils import timezone
 from .models import (BERLIN, STATUS_ABGEMELDET, STATUS_ANGEMELDET, Anmeldung, Protokoll, Turnier,
                      geburtsdatum_normalisieren, n_ter_dienstag)
 
-VEREIN = 'https://schachclub-bonn-beuel-iwkfls8goq.live-website.com'
+VEREIN = 'https://scbonnbeuel.de'
 
 
 def jetzt(jahr, monat, tag, stunde=12):
@@ -189,8 +189,9 @@ class CorsTests(Basis):
                                 HTTP_ACCESS_CONTROL_REQUEST_METHOD='POST',
                                 HTTP_ACCESS_CONTROL_REQUEST_HEADERS='content-type')
         self.assertEqual(r.headers.get('Access-Control-Allow-Origin'), VEREIN)
-        r = self.client.get('/turnieranmeldung/api/turniere/', HTTP_ORIGIN='https://scbb.de')
-        self.assertEqual(r.headers.get('Access-Control-Allow-Origin'), 'https://scbb.de')
+        for origin in ('https://www.scbonnbeuel.de', 'https://scbb.de'):
+            r = self.client.get('/turnieranmeldung/api/turniere/', HTTP_ORIGIN=origin)
+            self.assertEqual(r.headers.get('Access-Control-Allow-Origin'), origin)
 
     def test_produktion_hat_cors_middleware(self):
         # production.py setzt MIDDLEWARE neu – ohne CorsMiddleware gäbe es live keine CORS-Header

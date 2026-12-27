@@ -213,8 +213,10 @@ CORS_ALLOWED_ORIGINS = [
 ]
 
 # Vereins-Homepage SC Bonn Beuel: darf nur die Turnieranmelde-API (/turnieranmeldung/api/) aufrufen,
-# siehe turnieranmeldung/cors.py. Testdomain bei IONOS + endgültige Domain.
+# siehe turnieranmeldung/cors.py. Domain seit dem Umzug + bisherige Adressen (leiten dorthin um).
 SCBB_ANMELDUNG_ORIGINS = [
+    'https://scbonnbeuel.de',
+    'https://www.scbonnbeuel.de',
     'https://schachclub-bonn-beuel-iwkfls8goq.live-website.com',
     'https://scbb.de',
     'https://www.scbb.de',
