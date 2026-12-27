@@ -160,7 +160,7 @@ class LeisureMcpTests(TestCase):
         self.assertIn('kind = event', task['structuredContent']['prompt'])
         task = self.call('get_task', {'name': 'Gibt es nicht'})
         self.assertTrue(task['isError'])
-        self.assertEqual(len(task['structuredContent']['available']), 8)
+        self.assertEqual(len(task['structuredContent']['available']), Task.objects.filter(active=True).count())
 
 
 @override_settings(MCP_READONLY_API_KEY='mcp-key', MCP_WRITE_API_KEY='write-key')

@@ -123,7 +123,9 @@ class McpServerTests(TestCase):
     def test_get_watchlist_with_filter(self):
         from fintech.models import Asset, Watchlist, WatchlistEntry
         user = User.objects.create_user('owner', password='pw')
-        asset = Asset.objects.create(isin='US21873S1087', name='CoreWeave', current_price=Decimal('100'))
+        # Migration fintech/0043 legt CoreWeave bereits an
+        asset, _ = Asset.objects.update_or_create(
+            isin='US21873S1087', defaults={'name': 'CoreWeave', 'current_price': Decimal('100')})
         for name in ('Neo Cloud Anbieter', 'Andere'):
             WatchlistEntry.objects.create(watchlist=Watchlist.objects.create(name=name, user=user), asset=asset)
 
@@ -291,6 +293,7 @@ class IsinChangeTests(TestCase):
     def test_invalid_input_is_rejected(self):
         from fintech.isin_change import IsinChangeError, change_isin
         from fintech.models import Asset
+        vorher = set(Asset.objects.values_list('pk', flat=True))
         for old, new in (
             ('kaputt', self.NEW), (self.OLD, 'DE123'), (self.OLD, self.OLD),
             ('DE0000000000', self.NEW),      # altes Asset unbekannt
@@ -298,7 +301,7 @@ class IsinChangeTests(TestCase):
         ):
             with self.assertRaises(IsinChangeError, msg=f'{old} → {new}'):
                 change_isin(old, new)
-        self.assertEqual(Asset.objects.count(), 3)
+        self.assertEqual(set(Asset.objects.values_list('pk', flat=True)), vorher)
         self.assertEqual(Asset.objects.get(pk=self.OLD).wkn, 'PFSE21')
 
     def test_holdings_reference_follows(self):

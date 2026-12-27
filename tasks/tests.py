@@ -21,7 +21,7 @@ class MigrationTests(TestCase):
     def test_server_tasks_seeded(self):
         server = Task.objects.filter(executor=Task.Executor.SERVER)
         self.assertEqual(set(server.values_list('command', flat=True)),
-                         {'update_prices', 'update_news', 'update_etf_holdings'})
+                         {'update_prices', 'update_news', 'update_etf_holdings', 'update_week52'})
         self.assertEqual(server.get(command='update_prices').run_days, '012345')
 
 
@@ -43,7 +43,7 @@ class TaskToolsTests(TestCase):
         Task.objects.filter(name='Alle Venues auslesen').update(active=False)
 
         tasks = self.call('get_tasks')['structuredContent']
-        self.assertEqual(tasks['count'], 10)
+        self.assertEqual(tasks['count'], Task.objects.filter(active=True).count())
         self.assertNotIn('Alle Venues auslesen', [t['name'] for t in tasks['tasks']])
 
         task = self.call('get_task', {'name': 'morning briefing'})['structuredContent']
