@@ -99,7 +99,12 @@ logging.info("App started")
 # See https://docs.djangoproject.com/en/4.0/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.getenv('DJANGO_SECRET_KEY','SECRET_KEY')
+# Außerhalb der lokalen Entwicklung Pflicht (Azure-App-Setting): ohne eigenen Schlüssel startet die App nicht.
+# WEBSITE_HOSTNAME setzt Azure selbst, der Schutz greift dort also auch, wenn DJANGO_ENV fehlt.
+INSECURE_DEV_SECRET_KEY = 'SECRET_KEY'
+SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', '').strip() or INSECURE_DEV_SECRET_KEY
+if SECRET_KEY == INSECURE_DEV_SECRET_KEY and (ENVIRONMENT != 'development' or 'WEBSITE_HOSTNAME' in os.environ):
+    raise ImproperlyConfigured('DJANGO_SECRET_KEY fehlt oder hat den unsicheren Standardwert (Azure-App-Setting setzen).')
 
 # FMP-Key (aus vorherigem Service)
 FMP_API_KEY = os.getenv('FMP_API_KEY')

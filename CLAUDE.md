@@ -7,6 +7,8 @@
 ## Azure-Deployment
 - Deploy läuft via GitHub Actions (`.github/workflows/main_lc-app-live.yml`) bei jedem Push auf `main`.
 - Manuelles Neu-Starten eines fehlgeschlagenen Runs: `gh run rerun <run-id>`
+- `DJANGO_SECRET_KEY` (Azure-App-Setting, nie ins Repo) ist in Produktion Pflicht, sonst startet die App nicht
+  (`azureproject/settings.py`). Die Workflows nutzen je Lauf einen Wegwerf-Wert; neue Workflows mit `DJANGO_ENV: production` brauchen ihn auch.
 - Preisupdate manuell triggern: `./trigger_price_update.sh`
 - ETF-Holdings-Update manuell triggern: `./trigger_etf_holdings.sh`
 - News-Update manuell triggern: `./trigger_update_news.sh`

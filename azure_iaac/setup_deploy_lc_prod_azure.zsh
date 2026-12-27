@@ -185,6 +185,15 @@ az webapp config appsettings set \
     SCM_DO_BUILD_DURING_DEPLOYMENT="true" \
     PYTHON_ENABLE_GUNICORN_MULTIWORKERS="true"
 
+# DJANGO_SECRET_KEY ist in Produktion Pflicht: nur anlegen, wenn er fehlt (ein neuer Wert loggt alle Benutzer aus)
+HAS_SECRET_KEY=$(az webapp config appsettings list --name $WEB_APP_NAME --resource-group $RESOURCE_GROUP \
+  --query "[?name=='DJANGO_SECRET_KEY'] | length(@)" -o tsv)
+if [[ "$HAS_SECRET_KEY" == "0" ]]; then
+  echo "🔑 Erzeuge DJANGO_SECRET_KEY..."
+  az webapp config appsettings set --name $WEB_APP_NAME --resource-group $RESOURCE_GROUP --output none \
+    --settings DJANGO_SECRET_KEY="$(openssl rand -hex 48)"
+fi
+
 # Separat den Startup-Command setzen (sauberer als via AppSettings)
 # Das ist der offizielle Weg, um das Startup-File zu definieren
 echo "🚀 Setze Startup Command auf startup.sh..."

@@ -20,6 +20,8 @@ jobs:
       DB_PORT: ${{ secrets.DB_PORT }}
       DJANGO_SUPERUSER_PASSWORD: ${{ secrets.DJANGO_SUPERUSER_PASSWORD }}
       DJANGO_ENV: production
+      # Nur für diesen Lauf (Pflicht in settings.py); der echte Schlüssel steht nur in den Azure-App-Settings
+      DJANGO_SECRET_KEY: ci-${{ github.run_id }}-${{ github.run_attempt }}
       RESOURCE_GROUP: ${{ secrets.RESOURCE_GROUP }}
       APP_NAME: ${{ secrets.APP_NAME }}
       DJANGO_SETTINGS_MODULE: azureproject.production
